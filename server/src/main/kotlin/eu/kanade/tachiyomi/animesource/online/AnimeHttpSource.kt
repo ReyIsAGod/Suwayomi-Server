@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
@@ -154,6 +155,15 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
     }
 
     open suspend fun resolveVideo(video: Video): Video? = video
+
+    /**
+     * Newer-API hook (present in some lib-16-labelled APKs such as
+     * AnimeKai): a local embedded HTTP server the extension wants started.
+     * The fork never starts it — returning a non-null server here only
+     * makes the extension load; localhost stream URLs are rejected at
+     * video-resolution time with a clear message.
+     */
+    open fun createHttpServer(): HttpServer? = null
 
     open fun List<Hoster>.sortHosters(): List<Hoster> = this
 

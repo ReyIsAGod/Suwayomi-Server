@@ -51,7 +51,12 @@ object GetAnimeSource {
     suspend fun getSourceOrNull(sourceId: Long): AnimeSource? =
         try {
             getSource(sourceId)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Broken extension bytecode (NoClassDefFoundError, VerifyError)
+            // must fail only this source, not poison every resolver that
+            // touches the cache or the source list.
             logger.warn(e) { "getAnimeSource($sourceId) failed" }
             null
         }
