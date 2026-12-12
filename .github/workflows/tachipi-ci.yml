@@ -196,13 +196,13 @@ jobs:
           THUMB="$(echo "$pop" | sed -n 's/.*"title":"TestManga", *"thumbnailUrl": *"\([^"]*\)".*/\1/p' | head -n1)"
           case "$THUMB" in http*) TURL="$THUMB" ;; *) TURL="http://127.0.0.1:14567$THUMB" ;; esac
           curl -sf "$TURL" -o /dev/null || { echo "manga thumbnail failed"; exit 1; }
-          det="$(gql "{\"query\":\"mutation(\\\$id: Int!) { fetchMangaAndChapters(input: { id: \\\$id, fetchManga: true, fetchChapters: false }) { manga { id title } } }\",\"variables\":{\"id\":$MID}}")"
+          det="$(gql "$(printf '{"query":"mutation($id: Int!) { fetchMangaAndChapters(input: { id: $id, fetchManga: true, fetchChapters: false }) { manga { id title } } }","variables":{"id":%s}}' "$MID")")"
           echo "$det" | grep -q "TestManga" || { echo "details mismatch"; exit 1; }
-          chs="$(gql "{\"query\":\"mutation(\\\$id: Int!) { fetchMangaAndChapters(input: { id: \\\$id, fetchManga: false, fetchChapters: true }) { chapters { id name lastPageRead } } }\",\"variables\":{\"id\":$MID}}")"
+          chs="$(gql "$(printf '{"query":"mutation($id: Int!) { fetchMangaAndChapters(input: { id: $id, fetchManga: false, fetchChapters: true }) { chapters { id name lastPageRead } } }","variables":{"id":%s}}' "$MID")")"
           CID="$(echo "$chs" | sed -n 's/.*"chapters": *\[{ *"id": *"\?\([0-9]*\)"\?.*/\1/p' | head -n1)"
           [ -n "$CID" ] || { echo "no chapters"; exit 1; }
           BEFORE="$(echo "$chs" | grep -o '"lastPageRead": *[0-9]*' | head -n1 | grep -o '[0-9]*$')"
-          pages="$(gql "{\"query\":\"mutation(\\\$c: Int!) { fetchChapterPages(input: { chapterId: \\\$c }) { pages chapter { id lastPageRead } } }\",\"variables\":{\"c\":$CID}}")"
+          pages="$(gql "$(printf '{"query":"mutation($c: Int!) { fetchChapterPages(input: { chapterId: $c }) { pages chapter { id lastPageRead } } }","variables":{"c":%s}}' "$CID")")"
           echo "$pages" | grep -q "/api/v1/manga/" || { echo "no page urls"; exit 1; }
           AFTER="$(echo "$pages" | sed -n 's/.*"chapter": *{[^}]*"lastPageRead": *\([0-9]*\).*/\1/p' | head -n1)"
           [ "$BEFORE" = "$AFTER" ] || { echo "lastPageRead changed: $BEFORE -> $AFTER"; exit 1; }
