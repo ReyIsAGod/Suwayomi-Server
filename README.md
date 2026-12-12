@@ -3,6 +3,22 @@
 |-----------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------|
 | ![CI](https://github.com/Suwayomi/Suwayomi-Server/actions/workflows/build_push.yml/badge.svg) | [![stable release](https://img.shields.io/github/release/Suwayomi/Suwayomi-Server.svg?maxAge=3600&label=download)](https://github.com/Suwayomi/Suwayomi-Server/releases) | [![preview](https://img.shields.io/badge/dynamic/json?url=https://github.com/Suwayomi/Suwayomi-Server-preview/raw/main/index.json&label=download&query=$.latest&color=blue)](https://github.com/Suwayomi/Suwayomi-Server-preview/releases/latest) | [![Discord](https://img.shields.io/discord/801021177333940224.svg?label=discord&labelColor=7289da&color=2c2f33&style=flat)](https://discord.gg/DDZdqZWaHA) |
 
+> **TachiPi fork note (candidate branch `slim/tachipi-candidate`):**
+> The release TachiPi currently pins is `v2.4.2373-tachipi.4`
+> (tag, assets and SHA-256 hashes are frozen). Slimming work happens
+> only on this candidate branch and publishes only under new candidate
+> tags; it never modifies the pinned `.4` release. Candidate bundles
+> drop the Electron shell, the separate launcher JAR/scripts, the MSI
+> artifact, and the bundled WebUI download — TachiPi launches
+> `bin/Suwayomi-Server.jar` directly with its own UI. Candidate
+> releases build all four platform assets TachiPi pins:
+> `windows-x64`, `linux-x64`, `macOS-arm64`, `macOS-x64`. See the
+> (gitignored) local `plan.md`/`todo.md` in this directory for the
+> frozen wire contract and equivalence gates. Standalone upstream
+> features below (WebUI/Electron/OPDS/backup/...) describe the
+> production branch, not necessarily the candidate build.
+
+
 ## Table of Contents
 - [What is Suwayomi?](#what-is-suwayomi)
   - [Features](#features)
