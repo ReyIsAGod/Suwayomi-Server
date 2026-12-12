@@ -25,6 +25,9 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import kotlinx.serialization.SerializationException
+import suwayomi.tachidesk.manga.impl.extension.github.AnimeNetworkExtensionStore
+import suwayomi.tachidesk.manga.impl.extension.github.BaseNetworkExtensionStore
 import suwayomi.tachidesk.manga.impl.extension.github.NetworkExtensionStore
 import suwayomi.tachidesk.manga.impl.extension.github.NetworkLegacyExtension
 import suwayomi.tachidesk.manga.impl.extension.github.NetworkLegacyExtensionRepo
@@ -74,7 +77,7 @@ object ExtensionStoreService {
                         }
 
                         else -> {
-                            protoBuf.decodeFromByteArray<NetworkExtensionStore>(source.readByteArray())
+                            decodeStoreProtobuf(source.readByteArray())
                         }
                     }
 
@@ -222,25 +225,27 @@ object ExtensionStoreService {
                         // "{..."
                         0x7B.toByte() -> {
                             json.decodeFromBufferedSource<NetworkExtensionStore.ExtensionList>(source)
+                                .toExtensionInfos(store)
                         }
 
                         else -> {
-                            protoBuf.decodeFromByteArray<NetworkExtensionStore.ExtensionList>(
-                                source.readByteArray(),
-                            )
+                            decodeExtensionListProtobuf(source.readByteArray(), store)
                         }
-                    }.toExtensionInfos(store)
+                    }
                 }
             } else if (!store.isLegacy) {
                 val response = network.client.newCall(GET(store.indexUrl)).awaitSuccess()
                 response.body.source().decompressIfGzipped().use { source ->
                     when (source.peek().readByte()) {
                         // "{..."
-                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore>(source)
+                        0x7B.toByte() ->
+                            json
+                                .decodeFromBufferedSource<NetworkExtensionStore>(source)
+                                .extensionList!!
+                                .toExtensionInfos(store)
 
-                        else -> protoBuf.decodeFromByteArray<NetworkExtensionStore>(source.readByteArray())
-                    }.extensionList!!
-                        .toExtensionInfos(store)
+                        else -> decodeStoreExtensionInfos(source.readByteArray(), store)
+                    }
                 }
             } else {
                 val storeBaseUrl = store.indexUrl.removeSuffix("/repo.json")
@@ -252,6 +257,64 @@ object ExtensionStoreService {
                 }
             }
         return extensions
+    }
+
+    /**
+     * Extension Store V2 indexes come in two protobuf dialects: manga repos
+     * put `sources` at Extension field 8, anime repos at field 9 (and carry
+     * an unrelated varint at field 8 on a few extensions, which makes the
+     * manga schema throw a wire-type error and loses the whole repo).
+     * Decode with the manga schema first (unchanged behavior for Keiyoushi)
+     * and fall back to the tolerant anime schema; when both decode, prefer
+     * the one carrying more source records.
+     */
+    private fun decodeStoreProtobuf(bytes: ByteArray): BaseNetworkExtensionStore {
+        val manga =
+            runCatching { protoBuf.decodeFromByteArray<NetworkExtensionStore>(bytes) }.getOrNull()
+        val anime =
+            runCatching { protoBuf.decodeFromByteArray<AnimeNetworkExtensionStore>(bytes) }.getOrNull()
+        return when {
+            manga == null && anime == null ->
+                throw SerializationException("index.pb matches neither the manga nor the anime extension-store schema")
+
+            manga == null -> anime!!
+
+            anime == null -> manga
+
+            else -> {
+                val mangaSources = manga.extensionList?.extensions?.sumOf { it.sources.size } ?: 0
+                val animeSources = anime.extensionList?.extensions?.sumOf { it.sources.size } ?: 0
+                if (animeSources > mangaSources) anime else manga
+            }
+        }
+    }
+
+    private fun decodeStoreExtensionInfos(bytes: ByteArray, store: ExtensionStore): List<ExtensionInfo> =
+        when (val decoded = decodeStoreProtobuf(bytes)) {
+            is NetworkExtensionStore -> decoded.extensionList!!.toExtensionInfos(store)
+            is AnimeNetworkExtensionStore -> decoded.extensionList!!.toExtensionInfos(store)
+            else -> throw SerializationException("unexpected store schema ${decoded.javaClass}")
+        }
+
+    private fun decodeExtensionListProtobuf(bytes: ByteArray, store: ExtensionStore): List<ExtensionInfo> {
+        val manga =
+            runCatching { protoBuf.decodeFromByteArray<NetworkExtensionStore.ExtensionList>(bytes) }.getOrNull()
+        val anime =
+            runCatching { protoBuf.decodeFromByteArray<AnimeNetworkExtensionStore.ExtensionList>(bytes) }.getOrNull()
+        return when {
+            manga == null && anime == null ->
+                throw SerializationException("extension list matches neither the manga nor the anime schema")
+
+            manga == null -> anime!!.toExtensionInfos(store)
+
+            anime == null -> manga.toExtensionInfos(store)
+
+            else -> {
+                val mangaSources = manga.extensions.sumOf { it.sources.size }
+                val animeSources = anime.extensions.sumOf { it.sources.size }
+                if (animeSources > mangaSources) anime.toExtensionInfos(store) else manga.toExtensionInfos(store)
+            }
+        }
     }
 
     private fun BufferedSource.decompressIfGzipped(): BufferedSource {

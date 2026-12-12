@@ -130,9 +130,23 @@ object BytecodeEditor {
      * @return [ByteArray] with modified bytecode
      */
     private fun transform(pair: Pair<Path, ByteArray>): Pair<Path, ByteArray> {
-        // Read the class and prepare to modify it
+        // Read the class and prepare to modify it.
+        // COMPUTE_FRAMES is required: rewriting class references (ANDROID
+        // replacements) invalidates the frames dex2jar computed, and a
+        // verbatim copy fails JVM verification ("Inconsistent stackmap
+        // frames" — hit by AniWave's SimpleDateFormat usage).
         val cr = ClassReader(pair.second)
-        val cw = ClassWriter(cr, 0)
+        val cw =
+            object : ClassWriter(cr, ClassWriter.COMPUTE_FRAMES) {
+                override fun getCommonSuperClass(type1: String, type2: String): String =
+                    try {
+                        super.getCommonSuperClass(type1, type2)
+                    } catch (_: Exception) {
+                        // References may name classes absent from this
+                        // classloader; fall back to Object (always safe).
+                        "java/lang/Object"
+                    }
+            }
         // Modify the class
         cr.accept(
             object : ClassVisitor(Opcodes.ASM5, cw) {
