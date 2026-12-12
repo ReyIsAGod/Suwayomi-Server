@@ -37,17 +37,6 @@ class ExtensionMutation {
         val patch: UpdateExtensionPatch,
     )
 
-    data class UpdateExtensionsPayload(
-        val clientMutationId: String?,
-        val extensions: List<ExtensionType>,
-    )
-
-    data class UpdateExtensionsInput(
-        val clientMutationId: String? = null,
-        val ids: List<String>,
-        val patch: UpdateExtensionPatch,
-    )
-
     private suspend fun updateExtensions(
         ids: List<String>,
         patch: UpdateExtensionPatch,
@@ -121,28 +110,6 @@ class ExtensionMutation {
         }
     }
 
-    @RequireAuth
-    fun updateExtensions(input: UpdateExtensionsInput): CompletableFuture<UpdateExtensionsPayload?> {
-        val (clientMutationId, ids, patch) = input
-
-        return future {
-            updateExtensions(ids, patch)
-
-            val extensions =
-                transaction {
-                    ExtensionTable
-                        .selectAll()
-                        .where { ExtensionTable.pkgName inList ids }
-                        .map { ExtensionType(it) }
-                }
-
-            UpdateExtensionsPayload(
-                clientMutationId = clientMutationId,
-                extensions = extensions,
-            )
-        }
-    }
-
     data class FetchExtensionsInput(
         val clientMutationId: String? = null,
     )
@@ -179,33 +146,6 @@ class ExtensionMutation {
                 clientMutationId = clientMutationId,
                 extensions = extensions,
                 extensionStores = extensionStores,
-            )
-        }
-    }
-
-    data class InstallExternalExtensionInput(
-        val clientMutationId: String? = null,
-        val extensionFile: UploadedFile,
-    )
-
-    data class InstallExternalExtensionPayload(
-        val clientMutationId: String?,
-        val extension: ExtensionType,
-    )
-
-    @RequireAuth
-    fun installExternalExtension(input: InstallExternalExtensionInput): CompletableFuture<InstallExternalExtensionPayload?> {
-        val (clientMutationId, extensionFile) = input
-
-        return future {
-            val pkgName = Extension.installExternalExtension(extensionFile.content(), extensionFile.filename())
-
-            val dbExtension =
-                transaction { ExtensionTable.selectAll().where { ExtensionTable.pkgName eq pkgName }.first() }
-
-            InstallExternalExtensionPayload(
-                clientMutationId,
-                extension = ExtensionType(dbExtension),
             )
         }
     }

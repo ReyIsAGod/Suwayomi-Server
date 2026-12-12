@@ -52,11 +52,6 @@ import java.util.concurrent.CompletableFuture
  * - Get page list?
  */
 class ChapterQuery {
-    @RequireAuth
-    fun chapter(
-        dataFetchingEnvironment: DataFetchingEnvironment,
-        id: Int,
-    ): CompletableFuture<ChapterType> = dataFetchingEnvironment.getValueFromDataLoader("ChapterDataLoader", id)
 
     enum class ChapterOrderBy(
         override val column: Column<*>,

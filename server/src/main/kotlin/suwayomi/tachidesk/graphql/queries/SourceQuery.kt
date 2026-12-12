@@ -48,11 +48,6 @@ import suwayomi.tachidesk.server.JavalinSetup.future
 import java.util.concurrent.CompletableFuture
 
 class SourceQuery {
-    @RequireAuth
-    fun source(
-        dataFetchingEnvironment: DataFetchingEnvironment,
-        id: Long,
-    ): CompletableFuture<SourceType> = dataFetchingEnvironment.getValueFromDataLoader("SourceDataLoader", id)
 
     enum class SourceOrderBy(
         override val column: Column<*>,

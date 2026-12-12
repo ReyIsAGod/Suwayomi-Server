@@ -51,11 +51,6 @@ import suwayomi.tachidesk.manga.model.table.MangaTable
 import java.util.concurrent.CompletableFuture
 
 class MangaQuery {
-    @RequireAuth
-    fun manga(
-        dataFetchingEnvironment: DataFetchingEnvironment,
-        id: Int,
-    ): CompletableFuture<MangaType> = dataFetchingEnvironment.getValueFromDataLoader("MangaDataLoader", id)
 
     enum class MangaOrderBy(
         override val column: Column<*>,

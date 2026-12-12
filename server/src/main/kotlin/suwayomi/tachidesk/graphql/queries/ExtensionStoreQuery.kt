@@ -36,11 +36,6 @@ import suwayomi.tachidesk.manga.model.table.ExtensionStoreTable
 import java.util.concurrent.CompletableFuture
 
 class ExtensionStoreQuery {
-    @RequireAuth
-    fun extensionStore(
-        dataFetchingEnvironment: DataFetchingEnvironment,
-        indexUrl: String,
-    ): CompletableFuture<ExtensionStoreType> = dataFetchingEnvironment.getValueFromDataLoader("ExtensionStoreDataLoader", indexUrl)
 
     enum class ExtensionStoreOrderBy(
         override val column: Column<*>,
