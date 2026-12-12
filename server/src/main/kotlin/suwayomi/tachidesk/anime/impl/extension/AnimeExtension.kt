@@ -166,9 +166,6 @@ object AnimeExtension {
         extensionsRoot.createDirectories()
         val apkName = apkNameWithVersion(apkFile, versionName)
         val jarFile = extensionsRoot / (apkName.substringBeforeLast(".") + ".jar")
-        jarFile.deleteIfExists()
-        dex2jar(apkFile, jarFile)
-        apkFile.deleteIfExists()
 
         val oldJarFile =
             try {
@@ -178,6 +175,20 @@ object AnimeExtension {
             }
         val isSameFile = oldJarFile != null && jarFile.toAbsolutePath() == oldJarFile.toAbsolutePath()
         check(!isSameFile) { "Anime extension can't be updated to the same version. Reinstall instead" }
+
+        // Windows: a cached jar URLClassLoader holds the jar open, so
+        // replacing/deleting it fails with a sharing violation (hit when
+        // reinstalling AnimeKai with the same versioned jar name). Mirror
+        // the manga installer's unload: drop registered sources and close
+        // the classloader before touching the file.
+        if (existing != null && existing[AnimeExtensionTable.isInstalled]) {
+            unloadInstalledJar(pkgName)
+        } else {
+            PackageTools.jarLoaderMap.remove(jarFile.absolutePathString())?.close()
+        }
+        jarFile.deleteIfExists()
+        dex2jar(apkFile, jarFile)
+        apkFile.deleteIfExists()
 
         registerSources(
             jarFile = jarFile,
@@ -332,30 +343,70 @@ object AnimeExtension {
     /** Update = reinstall the recorded APK with update semantics. */
     suspend fun updateExtension(pkgName: String): String = installExtensionByPkg(pkgName, isUpdate = true)
 
-    fun uninstallExtension(pkgName: String) {
-        dbTransaction {
-            val record =
-                AnimeExtensionTable.selectAll().where { AnimeExtensionTable.pkgName eq pkgName }.firstOrNull()
-                    ?: throw Exception("Anime extension $pkgName not found")
-            val extensionId = record[AnimeExtensionTable.id].value
-            val sourceIds =
-                AnimeSourceTable
-                    .selectAll()
-                    .where { AnimeSourceTable.extension eq extensionId }
-                    .map { it[AnimeSourceTable.id].value }
+    /**
+     * Drop this installed extension's registered sources and close its
+     * cached jar classloader (releasing the Windows file lock on the jar).
+     * Mirrors the manga installer's `unload`.
+     */
+    private fun unloadInstalledJar(pkgName: String) {
+        val (jarPath, sourceIds) =
+            dbTransaction {
+                val record =
+                    AnimeExtensionTable
+                        .selectAll()
+                        .where { AnimeExtensionTable.pkgName eq pkgName }
+                        .firstOrNull()
+                val extensionId = record?.get(AnimeExtensionTable.id)?.value
+                val ids =
+                    if (extensionId != null) {
+                        AnimeSourceTable
+                            .selectAll()
+                            .where { AnimeSourceTable.extension eq extensionId }
+                            .map { it[AnimeSourceTable.id].value }
+                    } else {
+                        emptyList()
+                    }
+                val jar =
+                    try {
+                        if (record != null) getJarPathForPkgName(pkgName) else null
+                    } catch (_: Exception) {
+                        null
+                    }
+                jar to ids
+            }
+        sourceIds.forEach { GetAnimeSource.unregisterSource(it) }
+        jarPath?.let { PackageTools.jarLoaderMap.remove(it.absolutePathString())?.close() }
+    }
 
-            AnimeSourceTable.deleteWhere { AnimeSourceTable.extension eq extensionId }
-            AnimeExtensionTable.update({ AnimeExtensionTable.pkgName eq pkgName }) {
-                it[isInstalled] = false
-                it[hasUpdate] = false
-                it[apkName] = null
+    fun uninstallExtension(pkgName: String) {
+        val jarPath =
+            dbTransaction {
+                val record =
+                    AnimeExtensionTable.selectAll().where { AnimeExtensionTable.pkgName eq pkgName }.firstOrNull()
+                        ?: throw Exception("Anime extension $pkgName not found")
+                val extensionId = record[AnimeExtensionTable.id].value
+                // Capture before apkName is nulled below.
+                val jar =
+                    try {
+                        getJarPathForPkgName(pkgName)
+                    } catch (_: Exception) {
+                        null
+                    }
+
+                AnimeSourceTable.deleteWhere { AnimeSourceTable.extension eq extensionId }
+                AnimeExtensionTable.update({ AnimeExtensionTable.pkgName eq pkgName }) {
+                    it[isInstalled] = false
+                    it[hasUpdate] = false
+                    it[apkName] = null
+                }
+                jar
             }
-            sourceIds.forEach { GetAnimeSource.unregisterSource(it) }
-            try {
-                getJarPathForPkgName(pkgName).deleteIfExists()
-            } catch (_: Exception) {
-                // jar already gone
-            }
+        // Close the classloader before deleting the jar (Windows lock).
+        unloadInstalledJar(pkgName)
+        try {
+            jarPath?.deleteIfExists()
+        } catch (_: Exception) {
+            // jar already gone
         }
     }
 }
