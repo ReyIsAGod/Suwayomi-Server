@@ -52,12 +52,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.gradle" | Out-Null
           Copy-Item master/.github/runner-files/ci-gradle.properties "$env:USERPROFILE\.gradle\gradle.properties"
 
-      - name: Build and copy webUI, Build Jar
+      - name: Build Jar
         env:
           ProductBuildType: "Stable"
         working-directory: master
         shell: pwsh
-        run: .\gradlew.bat :server:downloadWebUI :server:shadowJar --stacktrace
+        run: .\gradlew.bat :server:shadowJar --stacktrace
 
       - name: Upload Jar
         uses: actions/upload-artifact@v7
