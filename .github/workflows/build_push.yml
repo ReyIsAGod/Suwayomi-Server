@@ -1,5 +1,9 @@
 name: CI build
 
+# Windows-only (TachiPi fork): only the windows-x64 bundle is built and
+# published. Linux/macOS bundles were discontinued after tachipi.4; the
+# bundler/jlink platform code stays in-tree but produces no artifacts.
+
 on:
   push:
     branches:
@@ -12,7 +16,7 @@ concurrency:
 jobs:
   check_wrapper:
     name: Validate Gradle Wrapper
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - name: Clone repo
         uses: actions/checkout@v7
@@ -23,7 +27,7 @@ jobs:
   build:
     name: Build Jar
     needs: check_wrapper
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - name: Checkout master branch
         uses: actions/checkout@v7
@@ -42,16 +46,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
 
       - name: Copy CI gradle.properties
+        shell: pwsh
         run: |
-          cd master
-          mkdir -p ~/.gradle
-          cp .github/runner-files/ci-gradle.properties ~/.gradle/gradle.properties
+          New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.gradle" | Out-Null
+          Copy-Item master/.github/runner-files/ci-gradle.properties "$env:USERPROFILE\.gradle\gradle.properties"
 
       - name: Build Jar
         env:
           ProductBuildType: "Preview"
         working-directory: master
-        run: ./gradlew :server:shadowJar --stacktrace
+        shell: pwsh
+        run: .\gradlew.bat :server:shadowJar --stacktrace
 
       - name: Upload Jar
         uses: actions/upload-artifact@v7
@@ -68,6 +73,7 @@ jobs:
           if-no-files-found: error
 
       - name: Tar scripts dir to maintain file permissions
+        shell: bash
         run: tar -cvzf scripts.tar.gz -C master/ scripts/
 
       - name: Upload scripts.tar.gz
@@ -82,15 +88,9 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: ubuntu-latest
-            name: linux-x64
           - os: windows-latest
             name: windows-x64
-          - os: macos-15
-            name: macOS-arm64
-          - os: macos-15-intel
-            name: macOS-x64
-        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
+        os: [windows-latest]
 
     steps:
       - name: Set up JDK
@@ -113,25 +113,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: debian-all
-            jre: linux-x64
-          - name: appimage
-            jre: linux-x64
-          - name: linux-assets
-            jre: linux-assets
-          - name: linux-x64
-            jre: linux-x64
-          - name: macOS-x64
-            jre: macOS-x64
-          - name: macOS-arm64
-            jre: macOS-arm64
           - name: windows-x64
             jre: windows-x64
-        name: [debian-all, appimage, linux-assets, linux-x64, macOS-x64, macOS-arm64, windows-x64]
+        name: [windows-x64]
 
     name: Make ${{ matrix.name }} release
     needs: [build, jlink]
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - name: Download Jar
         uses: actions/download-artifact@v8
@@ -158,6 +146,7 @@ jobs:
           name: scripts
 
       - name: Make ${{ matrix.name }} release
+        shell: bash
         run: |
           mkdir upload
           tar -xvpf scripts.tar.gz
@@ -172,35 +161,11 @@ jobs:
 
   release:
     needs: bundle
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: jar
-          path: release
-      - uses: actions/download-artifact@v8
-        with:
-          name: debian-all
-          path: release
-      - uses: actions/download-artifact@v8
-        with:
-          name: appimage
-          path: release
-      - uses: actions/download-artifact@v8
-        with:
-          name: linux-assets
-          path: release
-      - uses: actions/download-artifact@v8
-        with:
-          name: linux-x64
-          path: release
-      - uses: actions/download-artifact@v8
-        with:
-          name: macOS-x64
-          path: release
-      - uses: actions/download-artifact@v8
-        with:
-          name: macOS-arm64
           path: release
       - uses: actions/download-artifact@v8
         with:
@@ -217,6 +182,7 @@ jobs:
 
       - name: Generate Tag Name
         id: GenTagName
+        shell: bash
         run: |
           cd release
           genTag=$(ls *.jar | sed -e's/Suwayomi-Server-\|.jar//g')
@@ -224,6 +190,7 @@ jobs:
           echo "value=$genTag" >> $GITHUB_OUTPUT
 
       - name: Create Tag
+        shell: bash
         run: |
           TAG="${{ steps.GenTagName.outputs.value }}"
           echo "tag: $TAG"

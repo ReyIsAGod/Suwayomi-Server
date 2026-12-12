@@ -17,7 +17,7 @@ permissions:
 jobs:
   wiki:
     name: Publish to GitHub Wiki
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -34,6 +34,7 @@ jobs:
           path: ${{github.repository}}.wiki
 
       - name: Push to wiki
+        shell: bash
         run: |
           set -e
           cd $GITHUB_WORKSPACE/${{github.repository}}.wiki
