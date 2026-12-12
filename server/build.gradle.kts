@@ -25,11 +25,6 @@ plugins {
             .get()
             .pluginId,
     )
-    id(
-        libs.plugins.jte
-            .get()
-            .pluginId,
-    )
 }
 
 dependencies {
@@ -108,12 +103,6 @@ dependencies {
     implementation(libs.cronUtils)
 
     implementation(libs.jwt)
-
-    compileOnly(libs.kte)
-}
-
-jte {
-    generate()
 }
 
 application {
@@ -258,10 +247,6 @@ tasks {
                     "-Dsuwayomi.tachidesk.config.server.electronPath=/usr/bin/electron",
                 )
         }
-    }
-
-    runKtlintCheckOverMainSourceSet {
-        mustRunAfter(generateJte)
     }
 
     compileKotlin {

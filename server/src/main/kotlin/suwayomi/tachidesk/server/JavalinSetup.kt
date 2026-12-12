@@ -7,8 +7,6 @@ package suwayomi.tachidesk.server
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import gg.jte.ContentType
-import gg.jte.TemplateEngine
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.javalin.Javalin
 import io.javalin.apibuilder.ApiBuilder.after
@@ -21,7 +19,6 @@ import io.javalin.http.NotFoundResponse
 import io.javalin.http.RedirectResponse
 import io.javalin.http.UnauthorizedResponse
 import io.javalin.json.JavalinJackson3
-import io.javalin.rendering.template.JavalinJte
 import io.javalin.websocket.WsContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,9 +67,6 @@ object JavalinSetup {
     fun javalinSetup() {
         val app =
             Javalin.start { config ->
-                val templateEngine = TemplateEngine.createPrecompiled(ContentType.Html)
-                config.fileRenderer(JavalinJte(templateEngine))
-
                 config.jsonMapper(JavalinJackson3())
 
                 // config.registerPlugin(OpenApiPlugin(getOpenApiOptions()))
