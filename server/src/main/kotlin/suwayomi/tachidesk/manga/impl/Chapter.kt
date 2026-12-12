@@ -33,8 +33,6 @@ import org.jetbrains.exposed.v1.jdbc.statements.toExecutable
 import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
-import suwayomi.tachidesk.manga.impl.download.DownloadManager
-import suwayomi.tachidesk.manga.impl.download.DownloadManager.EnqueueInput
 import suwayomi.tachidesk.manga.impl.track.Track
 import suwayomi.tachidesk.manga.impl.util.updateChapterDownloadDir
 import suwayomi.tachidesk.manga.model.dataclass.ChapterDataClass
@@ -46,18 +44,9 @@ import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.PageTable
 import suwayomi.tachidesk.manga.model.table.toDataClass
-import suwayomi.tachidesk.server.serverConfig
 import java.time.Instant
 import java.util.TreeSet
 import kotlin.math.max
-
-private fun List<ChapterDataClass>.removeDuplicates(currentChapter: ChapterDataClass): List<ChapterDataClass> =
-    groupBy { it.chapterNumber }
-        .map { (_, chapters) ->
-            chapters.find { it.id == currentChapter.id }
-                ?: chapters.find { it.scanlator == currentChapter.scanlator }
-                ?: chapters.first()
-        }
 
 object Chapter {
     private val logger = KotlinLogging.logger { }
@@ -115,8 +104,6 @@ object Chapter {
         chapters: List<SChapter>,
         source: Source,
     ): List<SChapter> {
-        val currentLatestChapterNumber = Manga.getLatestChapter(mangaEntry[MangaTable.id].value)?.chapterNumber ?: 0f
-        val numberOfCurrentChapters = getCountOfMangaChapters(mangaEntry[MangaTable.id].value)
         // it's possible that the source returns a list containing chapters with the same url
         // once such duplicated chapters have been added, they aren't being removed anymore as long as there is
         // a chapter with the same url in the fetched chapter list, even if the duplicated chapter itself
@@ -170,8 +157,6 @@ object Chapter {
             }
 
         // new chapters after they have been added to the database for auto downloads
-        val insertedChapterIds = mutableListOf<Int>()
-
         val chaptersToInsert = mutableListOf<ChapterDataClass>() // do not yet have an ID from the database
         val chaptersToUpdate = mutableListOf<ChapterDataClass>()
 
@@ -237,7 +222,6 @@ object Chapter {
         suspendTransaction {
             // we got some clean up due
             if (chaptersIdsToDelete.isNotEmpty()) {
-                DownloadManager.dequeue(chaptersIdsToDelete)
                 PageTable.deleteWhere { chapter inList chaptersIdsToDelete }
                 ChapterTable.deleteWhere { id inList chaptersIdsToDelete }
             }
@@ -274,8 +258,6 @@ object Chapter {
                                 }
                             }
                         }.map { ChapterTable.toDataClass(it) }
-
-                insertedChapters.forEach { insertedChapterIds.add(it.id) }
 
                 val chaptersToPreserveDownload =
                     insertedChapters.filter { chapter ->
@@ -340,112 +322,7 @@ object Chapter {
             }
         }
 
-        if (mangaEntry[MangaTable.inLibrary]) {
-            // We have to query the inserted chapters to get the up-to-date data. I.e. "last_modified_at" is not returned by the insert statement, due to being set by a DB trigger
-            val insertedChapters =
-                transaction {
-                    ChapterTable.selectAll().where { ChapterTable.id inList insertedChapterIds }.map(
-                        ChapterTable::toDataClass,
-                    )
-                }
-            downloadNewChapters(
-                mangaEntry[MangaTable.id].value,
-                currentLatestChapterNumber,
-                numberOfCurrentChapters,
-                insertedChapters,
-            )
-        }
-
         return uniqueChapters
-    }
-
-    private fun downloadNewChapters(
-        mangaId: Int,
-        prevLatestChapterNumber: Float,
-        prevNumberOfChapters: Int,
-        newChapters: List<ChapterDataClass>,
-    ) {
-        val log =
-            KotlinLogging.logger(
-                "${logger.name}::downloadNewChapters(" +
-                    "mangaId= $mangaId, " +
-                    "prevLatestChapterNumber= $prevLatestChapterNumber, " +
-                    "prevNumberOfChapters= $prevNumberOfChapters, " +
-                    "newChapters= ${newChapters.size}, " +
-                    "autoDownloadNewChaptersLimit= ${serverConfig.autoDownloadNewChaptersLimit.value}, " +
-                    "autoDownloadIgnoreReUploads= ${serverConfig.autoDownloadIgnoreReUploads.value}" +
-                    ")",
-            )
-
-        if (!serverConfig.autoDownloadNewChapters.value) {
-            log.debug { "automatic download is not configured" }
-            return
-        }
-
-        if (newChapters.isEmpty()) {
-            log.debug { "no new chapters available" }
-            return
-        }
-
-        val wasInitialFetch = prevNumberOfChapters == 0
-        if (wasInitialFetch) {
-            log.debug { "skipping download on initial fetch" }
-            return
-        }
-
-        if (!Manga.isInIncludedDownloadCategory(log, mangaId)) {
-            return
-        }
-
-        val unreadChapters = Manga.getUnreadChapters(mangaId).subtract(newChapters.toSet())
-
-        val skipDueToUnreadChapters = serverConfig.excludeEntryWithUnreadChapters.value && unreadChapters.isNotEmpty()
-        if (skipDueToUnreadChapters) {
-            log.debug { "ignore due to unread chapters" }
-            return
-        }
-
-        val chapterIdsToDownload = getNewChapterIdsToDownload(newChapters, prevLatestChapterNumber)
-
-        if (chapterIdsToDownload.isEmpty()) {
-            log.debug { "no chapters available for download" }
-            return
-        }
-
-        log.info { "download ${chapterIdsToDownload.size} new chapter(s)..." }
-
-        DownloadManager.enqueue(EnqueueInput(chapterIdsToDownload))
-    }
-
-    private fun getNewChapterIdsToDownload(
-        newChapters: List<ChapterDataClass>,
-        prevLatestChapterNumber: Float,
-    ): List<Int> {
-        val reUploadedChapters = newChapters.filter { it.chapterNumber < prevLatestChapterNumber }
-        val actualNewChapters = newChapters.subtract(reUploadedChapters.toSet()).toList()
-        val chaptersToConsiderForDownloadLimit =
-            if (serverConfig.autoDownloadIgnoreReUploads.value) {
-                if (actualNewChapters.isNotEmpty()) actualNewChapters.removeDuplicates(actualNewChapters[0]) else emptyList()
-            } else {
-                newChapters.removeDuplicates(newChapters[0])
-            }.sortedBy { it.index }
-
-        val latestChapterToDownloadIndex =
-            if (serverConfig.autoDownloadNewChaptersLimit.value == 0) {
-                chaptersToConsiderForDownloadLimit.size
-            } else {
-                serverConfig.autoDownloadNewChaptersLimit.value.coerceIn(0, chaptersToConsiderForDownloadLimit.size)
-            }
-        val limitedChaptersToDownload = chaptersToConsiderForDownloadLimit.subList(0, latestChapterToDownloadIndex)
-        val limitedChaptersToDownloadWithDuplicates =
-            (
-                limitedChaptersToDownload +
-                    newChapters.filter { newChapter ->
-                        limitedChaptersToDownload.find { it.chapterNumber == newChapter.chapterNumber } != null
-                    }
-            ).toSet()
-
-        return limitedChaptersToDownloadWithDuplicates.map { it.id }
     }
 
     fun modifyChapter(
