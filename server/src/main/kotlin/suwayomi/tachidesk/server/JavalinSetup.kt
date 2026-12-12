@@ -182,66 +182,6 @@ object JavalinSetup {
     fun RoutesConfig.defineCore() {
         val loginPath = ServerSubpath.maybeAddAsPrefix("/login.html")
 
-        get(loginPath) { ctx ->
-            val randomToken = UUID.randomUUID().toString()
-            ctx.sessionAttribute("form-csrf-token", randomToken)
-            val locale: Locale = LocalizationHelper.ctxToLocale(ctx)
-            ctx.header("content-type", "text/html")
-            val httpCacheSeconds = 1.days.inWholeSeconds
-            ctx.header("cache-control", "max-age=$httpCacheSeconds")
-            ctx.render(
-                "Login.jte",
-                mapOf(
-                    "locale" to locale,
-                    "error" to "",
-                    "csrf_token" to randomToken,
-                ),
-            )
-        }
-
-        post(loginPath) { ctx ->
-            val locale: Locale = LocalizationHelper.ctxToLocale(ctx)
-            val sessionToken = ctx.sessionAttribute<String>("form-csrf-token")
-            val username = ctx.formParam("user")
-            val password = ctx.formParam("pass")
-            val isValid =
-                username == serverConfig.authUsername.value &&
-                    password == serverConfig.authPassword.value
-
-            val error =
-                if (sessionToken == null || ctx.formParam("csrf-token") != sessionToken) {
-                    MR.strings.login_csrf_expired.localized(locale)
-                } else if (!isValid) {
-                    MR.strings.login_failed.localized(locale)
-                } else {
-                    ctx.req().changeSessionId()
-                    val redirect = ctx.queryParam("redirect") ?: ServerSubpath.maybeAddAsPrefix("/")
-                    val uri = URI(redirect)
-                    if (uri.host != null || uri.scheme != null) {
-                        throw IllegalArgumentException("Given redirect is not relative, refusing")
-                    }
-                    // NOTE: We currently have no session handler attached.
-                    // Thus, all sessions are stored in memory and not persisted.
-                    // Furthermore, default session timeout appears to be 30m
-                    ctx.header("Location", redirect)
-                    ctx.sessionAttribute("logged-in", username)
-                    throw RedirectResponse(HttpStatus.SEE_OTHER)
-                }
-
-            ctx.req().session.invalidate()
-            val randomToken = UUID.randomUUID().toString()
-            ctx.sessionAttribute("form-csrf-token", randomToken)
-            ctx.header("content-type", "text/html")
-            ctx.render(
-                "Login.jte",
-                mapOf(
-                    "locale" to locale,
-                    "error" to error,
-                    "csrf_token" to randomToken,
-                ),
-            )
-        }
-
         beforeMatched { ctx ->
             val isWebManifest =
                 listOf("site.webmanifest", "manifest.json", "login.html").any {
