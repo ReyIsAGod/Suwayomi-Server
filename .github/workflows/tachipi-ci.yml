@@ -62,7 +62,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $data = Join-Path $env:RUNNER_TEMP "smoke-data"
           New-Item -ItemType Directory -Force -Path $data | Out-Null
-          Copy-Item -Recurse server/src/test/resources/smoke-local/* $data/local/
+          New-Item -ItemType Directory -Force -Path "$data/local" | Out-Null
+          Copy-Item -Recurse server/src/test/resources/smoke-local/TestManga "$data/local/TestManga"
           $api = "http://127.0.0.1:14567/api/graphql"
           function Gql($body) { Invoke-RestMethod -Method Post -Uri $api -ContentType 'application/json' -Body $body -TimeoutSec 120 }
           $jar = (Get-ChildItem server/build/Suwayomi-Server-*.jar | Select-Object -First 1).FullName
@@ -96,8 +97,13 @@ jobs:
             if ($null -eq $stores.data.extensionStores.nodes) { throw "extensionStores missing" }
             $exts = Gql '{"query":"mutation { fetchExtensions(input: {}) { extensions { pkgName } } }"}'
             if ($exts.errors) { throw "fetchExtensions failed: $($exts.errors[0].message)" }
-            $pop = Gql '{"query":"mutation($s: LongString!, $t: FetchSourceMangaType!, $p: Int!, $q: String) { fetchSourceManga(input: { source: $s, type: $t, page: $p, query: $q }) { hasNextPage mangas { id title thumbnailUrl } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}'
-            $tm = @($pop.data.fetchSourceManga.mangas | Where-Object { $_.title -eq 'TestManga' }) | Select-Object -First 1
+            $tm = $null
+            foreach ($try in 1..12) {
+              $pop = Gql '{"query":"mutation($s: LongString!, $t: FetchSourceMangaType!, $p: Int!, $q: String) { fetchSourceManga(input: { source: $s, type: $t, page: $p, query: $q }) { hasNextPage mangas { id title thumbnailUrl } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}'
+              $tm = @($pop.data.fetchSourceManga.mangas | Where-Object { $_.title -eq 'TestManga' }) | Select-Object -First 1
+              if ($tm) { break }
+              Start-Sleep -Seconds 5
+            }
             if (-not $tm) { throw "seeded TestManga not in fetchSourceManga" }
             $thumbUrl = if ($tm.thumbnailUrl.StartsWith('http')) { $tm.thumbnailUrl } else { "http://127.0.0.1:14567$($tm.thumbnailUrl)" }
             $thumb = Invoke-WebRequest -Uri $thumbUrl -TimeoutSec 30 -UseBasicParsing
@@ -178,9 +184,14 @@ jobs:
           gql '{"query":"{ animeSources { nodes { id pkgName } } }"}' | grep -q "nodes"
           gql '{"query":"{ extensionStores { nodes { name indexUrl } } }"}' | grep -q "nodes"
           gql '{"query":"mutation { fetchExtensions(input: {}) { extensions { pkgName } } }"}' | grep -q "extensions"
-          pop="$(gql '{"query":"mutation($s: LongString!, $t: FetchSourceMangaType!, $p: Int!, $q: String) { fetchSourceManga(input: { source: $s, type: $t, page: $p, query: $q }) { mangas { id title thumbnailUrl } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}')"
+          pop=""
+          for i in $(seq 1 12); do
+            pop="$(gql '{"query":"mutation($s: LongString!, $t: FetchSourceMangaType!, $p: Int!, $q: String) { fetchSourceManga(input: { source: $s, type: $t, page: $p, query: $q }) { mangas { id title thumbnailUrl } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}')"
+            echo "$pop" | grep -q "TestManga" && break
+            sleep 5
+          done
           echo "$pop" | grep -q "TestManga" || { echo "seeded TestManga missing"; exit 1; }
-          MID="$(echo "$pop" | sed -n 's/.*"id": *"\([0-9]*\)", *"title":"TestManga".*/\1/p' | head -n1)"
+          MID="$(echo "$pop" | sed -n 's/.*"id": *"\?\([0-9]*\)"\?, *"title":"TestManga".*/\1/p' | head -n1)"
           [ -n "$MID" ] || { echo "could not parse TestManga id"; exit 1; }
           THUMB="$(echo "$pop" | sed -n 's/.*"title":"TestManga", *"thumbnailUrl": *"\([^"]*\)".*/\1/p' | head -n1)"
           case "$THUMB" in http*) TURL="$THUMB" ;; *) TURL="http://127.0.0.1:14567$THUMB" ;; esac
@@ -188,7 +199,7 @@ jobs:
           det="$(gql "{\"query\":\"mutation(\\\$id: Int!) { fetchMangaAndChapters(input: { id: \\\$id, fetchManga: true, fetchChapters: false }) { manga { id title } } }\",\"variables\":{\"id\":$MID}}")"
           echo "$det" | grep -q "TestManga" || { echo "details mismatch"; exit 1; }
           chs="$(gql "{\"query\":\"mutation(\\\$id: Int!) { fetchMangaAndChapters(input: { id: \\\$id, fetchManga: false, fetchChapters: true }) { chapters { id name lastPageRead } } }\",\"variables\":{\"id\":$MID}}")"
-          CID="$(echo "$chs" | sed -n 's/.*"chapters": *\[{ *"id": *"\([0-9]*\)".*/\1/p' | head -n1)"
+          CID="$(echo "$chs" | sed -n 's/.*"chapters": *\[{ *"id": *"\?\([0-9]*\)"\?.*/\1/p' | head -n1)"
           [ -n "$CID" ] || { echo "no chapters"; exit 1; }
           BEFORE="$(echo "$chs" | grep -o '"lastPageRead": *[0-9]*' | head -n1 | grep -o '[0-9]*$')"
           pages="$(gql "{\"query\":\"mutation(\\\$c: Int!) { fetchChapterPages(input: { chapterId: \\\$c }) { pages chapter { id lastPageRead } } }\",\"variables\":{\"c\":$CID}}")"
