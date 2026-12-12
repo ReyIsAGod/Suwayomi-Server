@@ -3,7 +3,6 @@ package suwayomi.tachidesk.server
 import android.app.Application
 import android.content.Context
 import io.github.oshai.kotlinlogging.KotlinLogging
-import suwayomi.tachidesk.manga.impl.update.IUpdater
 import suwayomi.tachidesk.server.database.H2Migration
 import suwayomi.tachidesk.server.util.ExitCode
 import suwayomi.tachidesk.server.util.shutdownApp
@@ -96,9 +95,9 @@ private val PRE_DB_STARTUP_MIGRATIONS =
             migrateMangaDownloadDir(applicationDirs)
             migratePreferencesToNewXmlFileBasedStorage()
         },
-        "FixGlobalUpdateScheduling" to {
-            Injekt.get<IUpdater>().deleteLastAutomatedUpdateTimestamp()
-        },
+        // Kept as a no-op slot: removing the entry would shift the
+        // version indices of every later migration on existing installs.
+        "FixGlobalUpdateScheduling" to { },
         "MigrateH2DatabaseToV2.4.240" to { applicationDirs ->
             migrateH2DatabaseToV24240(applicationDirs)
         },
