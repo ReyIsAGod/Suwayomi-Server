@@ -1,4 +1,3 @@
-import de.undercouch.gradle.tasks.download.Download
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 import java.time.Instant
 
@@ -54,8 +53,8 @@ dependencies {
     // Exposed Migrations
     implementation(libs.exposed.migrations)
 
-    // tray icon
-    implementation(libs.bundles.systemtray)
+    // Browser util (dorkbox Desktop only; tray bundle removed)
+    implementation(libs.systemtray.desktop)
 
     // dependencies of Mihon (Tachiyomi) extensions, some are duplicate, keeping it here for reference
     implementation(libs.injekt)
@@ -97,10 +96,6 @@ dependencies {
     implementation(kotlin("script-runtime"))
 
     testImplementation(libs.mockk)
-
-    implementation(libs.cron4j)
-
-    implementation(libs.cronUtils)
 
     implementation(libs.jwt)
 }
@@ -207,33 +202,6 @@ tasks {
 
     named<Copy>("processResources") {
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
-        mustRunAfter("downloadWebUI")
-    }
-
-    register<Download>("downloadWebUI") {
-        src("https://github.com/Suwayomi/Suwayomi-WebUI-preview/releases/download/$webUIRevisionTag/Suwayomi-WebUI-$webUIRevisionTag.zip")
-        dest("src/main/resources/WebUI.zip")
-
-        fun shouldOverwrite(): Boolean {
-            val zipPath = project.projectDir.absolutePath + "/src/main/resources/WebUI.zip"
-            val zipFile = net.lingala.zip4j.ZipFile(zipPath)
-
-            var shouldOverwrite = true
-            if (zipFile.isValidZipFile) {
-                val zipRevision =
-                    zipFile.getInputStream(zipFile.getFileHeader("revision")).bufferedReader().use {
-                        it.readText().trim()
-                    }
-
-                if (zipRevision == webUIRevisionTag) {
-                    shouldOverwrite = false
-                }
-            }
-
-            return shouldOverwrite
-        }
-
-        overwrite(shouldOverwrite())
     }
 
     register("runElectron") {

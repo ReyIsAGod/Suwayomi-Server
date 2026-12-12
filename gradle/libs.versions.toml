@@ -5,7 +5,6 @@ serialization = "1.11.0"
 jvmTarget = "21"
 okhttp = "5.5.0" # Major version is locked by Tachiyomi extensions
 javalin = "7.2.3"
-jte = "3.2.4"
 jackson = "3.2.2" # jackson version locked by javalin, ref: `io.javalin.core.util.OptionalDependency`
 exposed = "1.4.0"
 dex2jar = "2.4.38"
@@ -53,12 +52,9 @@ okio = "com.squareup.okio:okio:3.18.1"
 # Javalin api
 javalin-core = { module = "io.javalin:javalin", version.ref = "javalin" }
 javalin-openapi = { module = "io.javalin:javalin-openapi", version.ref = "javalin" }
-javalin-rendering = { module = "io.javalin:javalin-rendering-jte", version.ref = "javalin" }
 jackson-databind = { module = "tools.jackson.core:jackson-databind", version.ref = "jackson" }
 jackson-kotlin = { module = "tools.jackson.module:jackson-module-kotlin", version.ref = "jackson" }
 jackson-annotations = "com.fasterxml.jackson.core:jackson-annotations:2.22"
-jte = { module = "gg.jte:jte", version.ref = "jte" }
-kte = { module = "gg.jte:jte-kotlin", version.ref = "jte" }
 
 # GraphQL
 graphql-kotlin-server = { module = "com.expediagroup:graphql-kotlin-server", version.ref = "graphqlkotlin" }
@@ -82,10 +78,8 @@ exposed-migrations = "com.github.Suwayomi:exposed-migrations:3.11.0"
 # Dependency Injection
 koin-core = { module = "io.insert-koin:koin-core", version.ref = "koin" }
 
-# tray icon
-systemtray-core = "com.dorkbox:SystemTray:4.4"
-systemtray-utils = "com.dorkbox:Utilities:1.46" # version locked by SystemTray
-systemtray-desktop = "com.dorkbox:Desktop:1.1" # version locked by SystemTray
+# Browser util (retained: AppMutex openInBrowser path)
+systemtray-desktop = "com.dorkbox:Desktop:1.1"
 
 # dependencies of Tachiyomi extensions
 injekt = "com.github.null2264:injekt-koin:ee267b2e27"
@@ -155,12 +149,6 @@ imageio-webp = "com.github.usefulness:webp-imageio:0.11.0"
 # Testing
 mockk = "io.mockk:mockk:1.14.11"
 
-# cron scheduler
-cron4j = "it.sauronsoftware.cron4j:cron4j:2.2.5"
-
-# cron-utils
-cronUtils = "com.cronutils:cron-utils:9.2.1"
-
 # Webview
 jcef = { module = "org.jetbrains.intellij.deps.jcef:jcef", version.ref = "jcef" }
 
@@ -185,17 +173,13 @@ ktlint = { id = "org.jlleitschuh.gradle.ktlint", version = "14.2.0"}
 # Build config
 buildconfig = { id = "com.github.gmazzo.buildconfig", version = "6.0.10"}
 
-# Download
-download = { id = "de.undercouch.download", version = "5.7.0"}
+# ShadowJar
 
 # ShadowJar
 shadowjar = { id = "com.gradleup.shadow", version = "9.6.1"}
 
 # Moko
 moko = { id = "dev.icerock.mobile.multiplatform-resources", version.ref = "moko" }
-
-# JTE
-jte = { id = "gg.jte.gradle", version.ref = "jte" }
 
 [bundles]
 shared = [
@@ -239,8 +223,6 @@ okhttp = [
 javalin = [
     "javalin-core",
     #"javalin-openapi",
-    "javalin-rendering",
-    "jte",
 ]
 jackson = [
     "jackson-databind",
@@ -254,11 +236,6 @@ exposed = [
     "exposed-javatime",
     "exposed-kotlintime",
     "exposed-json",
-]
-systemtray = [
-    "systemtray-core",
-    "systemtray-utils",
-    "systemtray-desktop"
 ]
 polyglot = [
     "polyglot-core",

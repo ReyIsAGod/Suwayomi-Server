@@ -44,7 +44,6 @@ import suwayomi.tachidesk.server.user.getUserFromContext
 import suwayomi.tachidesk.server.user.getUserFromWsContext
 import suwayomi.tachidesk.server.util.Browser
 import suwayomi.tachidesk.server.util.ServerSubpath
-import suwayomi.tachidesk.server.util.WebInterfaceManager
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
