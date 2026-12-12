@@ -87,6 +87,10 @@ object MangaAPI {
             head("{chapterId}/download", MangaController.downloadChapter)
         }
 
+        path("anime") {
+            get("{animeId}/thumbnail", suwayomi.tachidesk.anime.controller.AnimeController.thumbnail)
+        }
+
         path("category") {
             get("", CategoryController.categoryList)
             post("", CategoryController.categoryCreate)
