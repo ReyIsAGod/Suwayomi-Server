@@ -241,6 +241,18 @@ object AnimeExtension {
                 it[this.hasUpdate] = false
                 it[this.classFQName] = className
                 it[this.signatureHash] = signatureHash
+                // store columns are owned by ExtensionsList sync; preserve them
+                // (only backfill when currently null so installs never erase them)
+                val existingStore =
+                    AnimeExtensionTable
+                        .selectAll()
+                        .where { AnimeExtensionTable.pkgName eq pkgName }
+                        .firstOrNull()
+                if (existingStore != null) {
+                    it[this.storeIndexUrl] = existingStore[AnimeExtensionTable.storeIndexUrl]
+                    it[this.apkUrl] = existingStore[AnimeExtensionTable.apkUrl]
+                    it[this.iconUrl] = existingStore[AnimeExtensionTable.iconUrl]
+                }
             }
 
             val extensionId =
@@ -286,6 +298,39 @@ object AnimeExtension {
             }
         }
     }
+
+    /**
+     * Download the APK recorded for [pkgName] (from the last store fetch)
+     * and install/update through the anime loader. This is the server-side
+     * half of TachiPi's `updateExtension` routing (F4): the server is the
+     * source of truth, TachiPi only records success.
+     */
+    suspend fun installExtensionByPkg(pkgName: String, isUpdate: Boolean = false): String {
+        val apkUrl =
+            dbTransaction {
+                AnimeExtensionTable
+                    .selectAll()
+                    .where { AnimeExtensionTable.pkgName eq pkgName }
+                    .firstOrNull()
+                    ?.let { it[AnimeExtensionTable.apkUrl] }
+            } ?: throw NullPointerException("Could not find anime extension for $pkgName")
+
+        val network: eu.kanade.tachiyomi.network.NetworkHelper by injectLazy()
+        val fileName = apkUrl.substringAfterLast('/').substringBefore('?').ifBlank { "$pkgName.apk" }
+        val savePath = Path(applicationDirs.tempRoot) / "extensions" / fileName
+        savePath.createParentDirectories()
+        val response =
+            network.client
+                .newCall(eu.kanade.tachiyomi.network.GET(apkUrl, cache = okhttp3.CacheControl.FORCE_NETWORK))
+                .await()
+        response.body.byteStream().use { input ->
+            savePath.outputStream().buffered().use { out -> input.copyTo(out) }
+        }
+        return installExtensionFile(savePath, isUpdate = isUpdate)
+    }
+
+    /** Update = reinstall the recorded APK with update semantics. */
+    suspend fun updateExtension(pkgName: String): String = installExtensionByPkg(pkgName, isUpdate = true)
 
     fun uninstallExtension(pkgName: String) {
         dbTransaction {

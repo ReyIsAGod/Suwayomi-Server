@@ -4,6 +4,9 @@ import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
 
 object AnimeExtensionTable : IntIdTable() {
     val apkName = varchar("apk_name", 1024).nullable()
+    val storeIndexUrl = varchar("store_index_url", 2048).nullable().index()
+    val apkUrl = varchar("apk_url", 2048).nullable()
+    val iconUrl = varchar("icon_url", 2048).nullable()
     val name = varchar("name", 128)
     val pkgName = varchar("pkg_name", 128)
     val versionName = varchar("version_name", 16)

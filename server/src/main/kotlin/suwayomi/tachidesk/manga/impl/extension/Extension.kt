@@ -102,6 +102,11 @@ object Extension {
         pkgName: String,
         isUpdate: Boolean = false,
     ): String {
+        // F4: anime packages route to the anime loader (server-as-truth);
+        // everything else keeps the original manga path byte-for-byte.
+        if (suwayomi.tachidesk.anime.impl.extension.AnimeExtension.isAnimeExtensionPackage(pkgName)) {
+            return suwayomi.tachidesk.anime.impl.extension.AnimeExtension.installExtensionByPkg(pkgName, isUpdate)
+        }
         logger.debug { "Installing $pkgName" }
         val extension =
             transaction {
@@ -734,6 +739,10 @@ object Extension {
     }
 
     fun uninstallExtension(pkgName: String) {
+        if (suwayomi.tachidesk.anime.impl.extension.AnimeExtension.isAnimeExtensionPackage(pkgName)) {
+            suwayomi.tachidesk.anime.impl.extension.AnimeExtension.uninstallExtension(pkgName)
+            return
+        }
         logger.debug { "Uninstalling $pkgName" }
 
         transaction {
@@ -761,6 +770,9 @@ object Extension {
     }
 
     suspend fun updateExtension(pkgName: String): String {
+        if (suwayomi.tachidesk.anime.impl.extension.AnimeExtension.isAnimeExtensionPackage(pkgName)) {
+            return suwayomi.tachidesk.anime.impl.extension.AnimeExtension.updateExtension(pkgName)
+        }
         val targetExtension =
             checkNotNull(ExtensionsList.updateMap[pkgName]) {
                 "Extension update information for \"$pkgName\" missing. Refetch the extensions"

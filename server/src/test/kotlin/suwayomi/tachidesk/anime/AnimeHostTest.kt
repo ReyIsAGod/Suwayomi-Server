@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.SEpisodeImpl
 import eu.kanade.tachiyomi.animesource.model.Video
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -230,6 +231,126 @@ class AnimeHostTest : ApplicationTest() {
             assertTrue(videos.isNotEmpty(), "videos must not be empty for ${firstHoster.hosterName}")
             assertTrue(videos.first().videoUrl.isNotBlank())
             println("4.6 PASS: ${firstAnime.title} ep=${firstEpisode.name} hoster=${firstHoster.hosterName} videos=${videos.size}")
+            Unit
+        }
+
+    @Test
+    fun f4StoreSyncAndDispatchInstallUninstall() =
+        runBlocking {
+            val apkFile =
+                listOf(
+                    System.getenv("TACHIPI_GOGO_APK"),
+                    "C:/Users/adith/AppData/Local/Temp/tachipi-p0/gogoanime.apk",
+                ).firstNotNullOfOrNull { p -> p?.takeIf { java.io.File(it).exists() }?.let { java.io.File(it) } } ?: run {
+                    println("Skipping F4 gate: pinned Gogoanime APK not found (set TACHIPI_GOGO_APK)")
+                    return@runBlocking Unit
+                }
+
+            // Serve the pinned APK over loopback so the fork's own download path runs.
+            val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+            val apkBytes = apkFile.readBytes()
+            server.createContext("/apk/gogoanime.apk") { exchange ->
+                exchange.responseHeaders.set("Content-Type", "application/octet-stream")
+                exchange.sendResponseHeaders(200, apkBytes.size.toLong())
+                exchange.responseBody.use { it.write(apkBytes) }
+            }
+            server.start()
+            try {
+                val apkUrl = "http://127.0.0.1:${server.address.port}/apk/gogoanime.apk"
+                val info =
+                    suwayomi.tachidesk.manga.model.dataclass.ExtensionInfo(
+                        storeIndexUrl = "http://127.0.0.1/fake-anime-repo/index.min.json",
+                        name = "Gogoanime",
+                        pkgName = "eu.kanade.tachiyomi.animeextension.en.gogoanime",
+                        apkUrl = apkUrl,
+                        jarUrl = null,
+                        iconUrl = "http://127.0.0.1/icon.png",
+                        extensionLib = "16",
+                        versionCode = 16,
+                        versionName = "16.1",
+                        lang = "en",
+                        contentWarning = suwayomi.tachidesk.manga.model.dataclass.ContentWarning.SAFE,
+                        sources = emptyList(),
+                    )
+                suwayomi.tachidesk.anime.impl.extension.AnimeExtensionSync.syncFromStore(listOf(info))
+
+                val synced =
+                    transaction {
+                        suwayomi.tachidesk.anime.model.table.AnimeExtensionTable
+                            .selectAll()
+                            .where {
+                                suwayomi.tachidesk.anime.model.table.AnimeExtensionTable.pkgName eq info.pkgName
+                            }.firstOrNull()
+                    }
+                assertNotNull(synced, "store sync must create the anime extension row")
+                assertEquals(false, synced!![suwayomi.tachidesk.anime.model.table.AnimeExtensionTable.isInstalled])
+                assertEquals(apkUrl, synced[suwayomi.tachidesk.anime.model.table.AnimeExtensionTable.apkUrl])
+
+                // Manga registry must stay untouched by anime sync.
+                val mangaRows =
+                    transaction {
+                        suwayomi.tachidesk.manga.model.table.ExtensionTable
+                            .selectAll()
+                            .where {
+                                suwayomi.tachidesk.manga.model.table.ExtensionTable.pkgName eq info.pkgName
+                            }.count()
+                    }
+                assertEquals(0L, mangaRows)
+
+                // Dispatch through the actual GraphQL mutation entry point
+                // (the same call TachiPi's extension_action makes) → anime loader.
+                suwayomi.tachidesk.graphql.mutations.ExtensionMutation()
+                    .updateExtension(
+                        suwayomi.tachidesk.graphql.mutations.ExtensionMutation.UpdateExtensionInput(
+                            id = info.pkgName,
+                            patch = suwayomi.tachidesk.graphql.mutations.ExtensionMutation.UpdateExtensionPatch(
+                                install = true,
+                            ),
+                        ),
+                    ).get()
+
+                val afterInstall =
+                    transaction {
+                        suwayomi.tachidesk.anime.model.table.AnimeExtensionTable
+                            .selectAll()
+                            .where {
+                                suwayomi.tachidesk.anime.model.table.AnimeExtensionTable.pkgName eq info.pkgName
+                            }.first()
+                    }
+                assertEquals(true, afterInstall[suwayomi.tachidesk.anime.model.table.AnimeExtensionTable.isInstalled])
+                // Store columns survive the install upsert.
+                assertEquals(apkUrl, afterInstall[suwayomi.tachidesk.anime.model.table.AnimeExtensionTable.apkUrl])
+
+                val sourceCount =
+                    transaction {
+                        suwayomi.tachidesk.anime.model.table.AnimeSourceTable.selectAll().count()
+                    }
+                assertTrue(sourceCount >= 1, "install must register anime sources")
+
+                suwayomi.tachidesk.graphql.mutations.ExtensionMutation()
+                    .updateExtension(
+                        suwayomi.tachidesk.graphql.mutations.ExtensionMutation.UpdateExtensionInput(
+                            id = info.pkgName,
+                            patch = suwayomi.tachidesk.graphql.mutations.ExtensionMutation.UpdateExtensionPatch(
+                                uninstall = true,
+                            ),
+                        ),
+                    ).get()
+                val afterUninstall =
+                    transaction {
+                        suwayomi.tachidesk.anime.model.table.AnimeExtensionTable
+                            .selectAll()
+                            .where {
+                                suwayomi.tachidesk.anime.model.table.AnimeExtensionTable.pkgName eq info.pkgName
+                            }.firstOrNull()
+                    }
+                // Manga semantics: row kept (store-backed), marked not installed.
+                assertNotNull(afterUninstall)
+                assertEquals(false, afterUninstall!![suwayomi.tachidesk.anime.model.table.AnimeExtensionTable.isInstalled])
+                println("F4 PASS: store sync + dispatch install/uninstall for ${info.pkgName}")
+            } finally {
+                server.stop(0)
+            }
             Unit
         }
 }

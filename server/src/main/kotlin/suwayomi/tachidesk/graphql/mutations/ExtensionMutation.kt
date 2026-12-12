@@ -52,11 +52,30 @@ class ExtensionMutation {
         ids: List<String>,
         patch: UpdateExtensionPatch,
     ) {
+        // F4: anime packages live only in AnimeExtensionTable, so route them
+        // before the manga-table lookup below (which would silently no-op).
+        val animeIds =
+            ids.filter {
+                suwayomi.tachidesk.anime.impl.extension.AnimeExtension.isAnimeExtensionPackage(it)
+            }
+        if (animeIds.isNotEmpty()) {
+            if (patch.update == true) {
+                animeIds.forEach { Extension.updateExtension(it) }
+            }
+            if (patch.install == true) {
+                animeIds.forEach { Extension.installExtension(it) }
+            }
+            if (patch.uninstall == true) {
+                animeIds.forEach { Extension.uninstallExtension(it) }
+            }
+        }
+        val mangaIds = ids - animeIds.toSet()
+        if (mangaIds.isEmpty()) return
         val extensions =
             transaction {
                 ExtensionTable
                     .selectAll()
-                    .where { ExtensionTable.pkgName inList ids }
+                    .where { ExtensionTable.pkgName inList mangaIds }
                     .map { ExtensionType(it) }
             }
 
