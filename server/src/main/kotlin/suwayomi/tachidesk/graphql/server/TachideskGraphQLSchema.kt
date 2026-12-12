@@ -60,10 +60,6 @@ import suwayomi.tachidesk.graphql.server.primitives.GraphQLCursor
 import suwayomi.tachidesk.graphql.server.primitives.GraphQLDurationAsString
 import suwayomi.tachidesk.graphql.server.primitives.GraphQLLongAsString
 import suwayomi.tachidesk.graphql.server.primitives.GraphQLUpload
-import suwayomi.tachidesk.graphql.subscriptions.DownloadSubscription
-import suwayomi.tachidesk.graphql.subscriptions.InfoSubscription
-import suwayomi.tachidesk.graphql.subscriptions.SyncSubscription
-import suwayomi.tachidesk.graphql.subscriptions.UpdateSubscription
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
 import kotlin.time.Duration
@@ -141,13 +137,6 @@ object GraphQLSchemaProvider {
                         TopLevelObject(UpdateMutation()),
                         TopLevelObject(UserMutation()),
                         TopLevelObject(WebviewMutation()),
-                    ),
-                subscriptions =
-                    listOf(
-                        TopLevelObject(DownloadSubscription()),
-                        TopLevelObject(InfoSubscription()),
-                        TopLevelObject(SyncSubscription()),
-                        TopLevelObject(UpdateSubscription()),
                     ),
             )
         }
