@@ -1,7 +1,6 @@
 package suwayomi.tachidesk.manga.impl.track.tracker.model
 
 import org.jetbrains.exposed.v1.core.ResultRow
-import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupTracking
 import suwayomi.tachidesk.manga.model.dataclass.TrackRecordDataClass
 import suwayomi.tachidesk.manga.model.table.TrackRecordTable
 import suwayomi.tachidesk.manga.model.table.TrackSearchTable
@@ -62,23 +61,6 @@ fun ResultRow.toTrackSearch(): TrackSearch =
         it.publishing_status = this[TrackSearchTable.publishingStatus]
         it.publishing_type = this[TrackSearchTable.publishingType]
         it.start_date = this[TrackSearchTable.startDate]
-    }
-
-fun BackupTracking.toTrack(mangaId: Int): Track =
-    Track.create(syncId).also {
-        it.id = -1
-        it.manga_id = mangaId
-        it.remote_id = mediaId
-        it.library_id = libraryId
-        it.title = title
-        it.last_chapter_read = lastChapterRead.toDouble()
-        it.total_chapters = totalChapters
-        it.status = status
-        it.score = score.toDouble()
-        it.tracking_url = trackingUrl
-        it.started_reading_date = startedReadingDate
-        it.finished_reading_date = finishedReadingDate
-        it.private = private
     }
 
 fun TrackRecordDataClass.toTrack(): Track =
