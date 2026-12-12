@@ -15,6 +15,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      # Upstream CI heap profile (Kotlin daemon OOMs at the 512 MB default).
+      - name: Copy CI gradle.properties
+        run: |
+          mkdir -p ~/.gradle
+          cp .github/runner-files/ci-gradle.properties ~/.gradle/gradle.properties
       - name: Build server and run anime host tests
         run: ./gradlew :server:test --tests "suwayomi.tachidesk.anime.AnimeHostTest" :server:shadowJar
       - name: Upload shadow jar
