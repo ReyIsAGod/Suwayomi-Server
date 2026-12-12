@@ -1,0 +1,25 @@
+name: tachipi-ci
+
+on:
+  push:
+    branches: [feat/aniyomi-anime-host]
+  pull_request:
+    branches: [feat/aniyomi-anime-host]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build server and run anime host tests
+        run: ./gradlew :server:test --tests "suwayomi.tachidesk.anime.AnimeHostTest" :server:shadowJar
+      - name: Upload shadow jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: Suwayomi-Server-shadow-jar
+          path: server/build/Suwayomi-Server-*.jar
+          if-no-files-found: error
