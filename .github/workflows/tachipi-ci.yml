@@ -191,7 +191,7 @@ jobs:
             sleep 5
           done
           echo "$pop" | grep -q "TestManga" || { echo "seeded TestManga missing"; exit 1; }
-          MID="$(echo "$pop" | sed -n 's/.*"id": *"\?\([0-9]*\)"\?, *"title":"TestManga".*/\1/p' | head -n1)"
+          MID="$(echo "$pop" | grep -o '"id": *[0-9]*, *"title":"TestManga"' | head -n1 | grep -o '[0-9]*')"
           [ -n "$MID" ] || { echo "could not parse TestManga id"; exit 1; }
           THUMB="$(echo "$pop" | sed -n 's/.*"title":"TestManga", *"thumbnailUrl": *"\([^"]*\)".*/\1/p' | head -n1)"
           case "$THUMB" in http*) TURL="$THUMB" ;; *) TURL="http://127.0.0.1:14567$THUMB" ;; esac
@@ -199,12 +199,12 @@ jobs:
           det="$(gql "$(printf '{"query":"mutation($id: Int!) { fetchMangaAndChapters(input: { id: $id, fetchManga: true, fetchChapters: false }) { manga { id title } } }","variables":{"id":%s}}' "$MID")")"
           echo "$det" | grep -q "TestManga" || { echo "details mismatch"; exit 1; }
           chs="$(gql "$(printf '{"query":"mutation($id: Int!) { fetchMangaAndChapters(input: { id: $id, fetchManga: false, fetchChapters: true }) { chapters { id name lastPageRead } } }","variables":{"id":%s}}' "$MID")")"
-          CID="$(echo "$chs" | sed -n 's/.*"chapters": *\[{ *"id": *"\?\([0-9]*\)"\?.*/\1/p' | head -n1)"
+          CID="$(echo "$chs" | grep -o '"chapters": *\[{ *"id": *[0-9]*' | head -n1 | grep -o '[0-9]*$')"
           [ -n "$CID" ] || { echo "no chapters"; exit 1; }
           BEFORE="$(echo "$chs" | grep -o '"lastPageRead": *[0-9]*' | head -n1 | grep -o '[0-9]*$')"
           pages="$(gql "$(printf '{"query":"mutation($c: Int!) { fetchChapterPages(input: { chapterId: $c }) { pages chapter { id lastPageRead } } }","variables":{"c":%s}}' "$CID")")"
           echo "$pages" | grep -q "/api/v1/manga/" || { echo "no page urls"; exit 1; }
-          AFTER="$(echo "$pages" | sed -n 's/.*"chapter": *{[^}]*"lastPageRead": *\([0-9]*\).*/\1/p' | head -n1)"
+          AFTER="$(echo "$pages" | grep -o '"chapter": *{[^}]*"lastPageRead": *[0-9]*' | head -n1 | grep -o '[0-9]*$')"
           [ "$BEFORE" = "$AFTER" ] || { echo "lastPageRead changed: $BEFORE -> $AFTER"; exit 1; }
           for pu in $(echo "$pages" | grep -o '/api/v1/manga/[^"]*'); do
             curl -sf "http://127.0.0.1:14567$pu" -o /dev/null || { echo "page bytes failed: $pu"; exit 1; }
