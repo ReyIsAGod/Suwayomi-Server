@@ -209,6 +209,6 @@ jobs:
           for pu in $(echo "$pages" | grep -o '/api/v1/manga/[^"]*'); do
             curl -sf "http://127.0.0.1:14567$pu" -o /dev/null || { echo "page bytes failed: $pu"; exit 1; }
           done
-          bad="$(gql '{"query":"mutation($s: LongString!, $t: FetchSourceAnimeType!, $p: Int!, $q: String) { fetchSourceAnime(input: { source: $s, type: $t, page: $p, query: $q }) { animes { id } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}')"
+          bad="$(curl -s -X POST http://127.0.0.1:14567/api/graphql -H 'Content-Type: application/json' --data-binary '{"query":"mutation($s: LongString!, $t: FetchSourceAnimeType!, $p: Int!, $q: String) { fetchSourceAnime(input: { source: $s, type: $t, page: $p, query: $q }) { animes { id } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}')"
           echo "$bad" | grep -Eq 'not found' || { echo "expected execution not-found error, got: $bad"; exit 1; }
           echo "runtime smoke OK on ${{ matrix.os }} (full section-2 probes)"
