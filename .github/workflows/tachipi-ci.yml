@@ -104,7 +104,7 @@ jobs:
             if ($thumb.StatusCode -ne 200 -or $thumb.RawContentLength -le 0) { throw "manga thumbnail bad: $($thumb.StatusCode)" }
             $det = Gql (@{ query = "mutation(`$id: Int!) { fetchMangaAndChapters(input: { id: `$id, fetchManga: true, fetchChapters: false }) { manga { id title } } }"; variables = @{ id = [int]$tm.id } } | ConvertTo-Json -Compress -Depth 5)
             if ($det.data.fetchMangaAndChapters.manga.title -ne 'TestManga') { throw "details title mismatch" }
-            $chs = Gql (@{ query = "mutation(`$id: Int!) { fetchMangaAndChapters(input: { id: `$id, fetchManga: false, fetchChapters: true }) { chapters { id name chapterNumber uploadDate sourceOrder } } }"; variables = @{ id = [int]$tm.id } } | ConvertTo-Json -Compress -Depth 5)
+            $chs = Gql (@{ query = "mutation(`$id: Int!) { fetchMangaAndChapters(input: { id: `$id, fetchManga: false, fetchChapters: true }) { chapters { id name chapterNumber uploadDate sourceOrder lastPageRead } } }"; variables = @{ id = [int]$tm.id } } | ConvertTo-Json -Compress -Depth 5)
             $chList = @($chs.data.fetchMangaAndChapters.chapters)
             if ($chList.Count -lt 1) { throw "no chapters returned" }
             $ch0 = $chList[0]
@@ -120,10 +120,13 @@ jobs:
             if ([int]$pagesRes.data.fetchChapterPages.chapter.lastPageRead -ne $before) { throw "lastPageRead changed by fetchChapterPages" }
             $badAnime = Gql '{"query":"mutation($s: LongString!, $t: FetchSourceAnimeType!, $p: Int!, $q: String) { fetchSourceAnime(input: { source: $s, type: $t, page: $p, query: $q }) { animes { id } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}'
             $badMsg = if ($badAnime.errors) { $badAnime.errors[0].message } else { "" }
-            if ($badMsg -notmatch 'Cannot query field|Unknown type|Validation error') { throw "expected validation-class error for absent anime type, got: $badMsg" }
+            # Healthy fork: execution error (source not found), NOT validation-class.
+            # This proves err_no_host discrimination (execution errors pass through).
+            if ($badMsg -notmatch 'not found') { throw "expected execution not-found error for absent anime source, got: $badMsg" }
             Write-Host "runtime smoke OK on windows-latest (full section-2 probes)"
           } finally {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
 
   # Runtime smoke (Linux/macOS): restored from 2f12289b's matrix; same
   # section-2 probes as the Windows leg (seeded TestManga fixture).
@@ -177,26 +180,24 @@ jobs:
           gql '{"query":"mutation { fetchExtensions(input: {}) { extensions { pkgName } } }"}' | grep -q "extensions"
           pop="$(gql '{"query":"mutation($s: LongString!, $t: FetchSourceMangaType!, $p: Int!, $q: String) { fetchSourceManga(input: { source: $s, type: $t, page: $p, query: $q }) { mangas { id title thumbnailUrl } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}')"
           echo "$pop" | grep -q "TestManga" || { echo "seeded TestManga missing"; exit 1; }
-          MID="$(echo "$pop" | sed -n 's/.*"id":"\([0-9]*\)","title":"TestManga".*/\1/p' | head -n1)"
+          MID="$(echo "$pop" | sed -n 's/.*"id": *"\([0-9]*\)", *"title":"TestManga".*/\1/p' | head -n1)"
           [ -n "$MID" ] || { echo "could not parse TestManga id"; exit 1; }
-          THUMB="$(echo "$pop" | sed -n 's/.*"title":"TestManga","thumbnailUrl":"\([^"]*\)".*/\1/p' | head -n1)"
+          THUMB="$(echo "$pop" | sed -n 's/.*"title":"TestManga", *"thumbnailUrl": *"\([^"]*\)".*/\1/p' | head -n1)"
           case "$THUMB" in http*) TURL="$THUMB" ;; *) TURL="http://127.0.0.1:14567$THUMB" ;; esac
           curl -sf "$TURL" -o /dev/null || { echo "manga thumbnail failed"; exit 1; }
           det="$(gql "{\"query\":\"mutation(\\\$id: Int!) { fetchMangaAndChapters(input: { id: \\\$id, fetchManga: true, fetchChapters: false }) { manga { id title } } }\",\"variables\":{\"id\":$MID}}")"
           echo "$det" | grep -q "TestManga" || { echo "details mismatch"; exit 1; }
           chs="$(gql "{\"query\":\"mutation(\\\$id: Int!) { fetchMangaAndChapters(input: { id: \\\$id, fetchManga: false, fetchChapters: true }) { chapters { id name lastPageRead } } }\",\"variables\":{\"id\":$MID}}")"
-          CID="$(echo "$chs" | sed -n 's/.*"chapters":\[{"id":"\([0-9]*\)".*/\1/p' | head -n1)"
+          CID="$(echo "$chs" | sed -n 's/.*"chapters": *\[{ *"id": *"\([0-9]*\)".*/\1/p' | head -n1)"
           [ -n "$CID" ] || { echo "no chapters"; exit 1; }
-          BEFORE="$(echo "$chs" | sed -n 's/.*"lastPageRead":\([0-9]*\).*/\1/p' | head -n1)"
+          BEFORE="$(echo "$chs" | grep -o '"lastPageRead": *[0-9]*' | head -n1 | grep -o '[0-9]*$')"
           pages="$(gql "{\"query\":\"mutation(\\\$c: Int!) { fetchChapterPages(input: { chapterId: \\\$c }) { pages chapter { id lastPageRead } } }\",\"variables\":{\"c\":$CID}}")"
           echo "$pages" | grep -q "/api/v1/manga/" || { echo "no page urls"; exit 1; }
-          AFTER="$(echo "$pages" | sed -n 's/.*"chapter":{[^}]*"lastPageRead":\([0-9]*\).*/\1/p' | head -n1)"
+          AFTER="$(echo "$pages" | sed -n 's/.*"chapter": *{[^}]*"lastPageRead": *\([0-9]*\).*/\1/p' | head -n1)"
           [ "$BEFORE" = "$AFTER" ] || { echo "lastPageRead changed: $BEFORE -> $AFTER"; exit 1; }
           for pu in $(echo "$pages" | grep -o '/api/v1/manga/[^"]*'); do
             curl -sf "http://127.0.0.1:14567$pu" -o /dev/null || { echo "page bytes failed: $pu"; exit 1; }
           done
           bad="$(gql '{"query":"mutation($s: LongString!, $t: FetchSourceAnimeType!, $p: Int!, $q: String) { fetchSourceAnime(input: { source: $s, type: $t, page: $p, query: $q }) { animes { id } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}')"
-          echo "$bad" | grep -Eq 'Cannot query field|Unknown type|Validation error' || { echo "expected validation-class error, got: $bad"; exit 1; }
+          echo "$bad" | grep -Eq 'not found' || { echo "expected execution not-found error, got: $bad"; exit 1; }
           echo "runtime smoke OK on ${{ matrix.os }} (full section-2 probes)"
-
-          }
