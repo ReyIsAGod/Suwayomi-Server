@@ -1,8 +1,7 @@
 name: CI build
 
-# Windows-only (TachiPi fork): only the windows-x64 bundle is built and
-# published. Linux/macOS bundles were discontinued after tachipi.4; the
-# bundler/jlink platform code stays in-tree but produces no artifacts.
+# Multi-platform (TachiPi fork): windows-x64, linux-x64, macOS-arm64 and
+# macOS-x64 bundles are built — the four assets TachiPi pins.
 
 on:
   push:
@@ -88,9 +87,15 @@ jobs:
     strategy:
       matrix:
         include:
+          - os: ubuntu-latest
+            name: linux-x64
           - os: windows-latest
             name: windows-x64
-        os: [windows-latest]
+          - os: macos-15
+            name: macOS-arm64
+          - os: macos-15-intel
+            name: macOS-x64
+        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
 
     steps:
       - name: Set up JDK
@@ -113,13 +118,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: linux-x64
+            jre: linux-x64
+          - name: macOS-x64
+            jre: macOS-x64
+          - name: macOS-arm64
+            jre: macOS-arm64
           - name: windows-x64
             jre: windows-x64
-        name: [windows-x64]
+        name: [linux-x64, macOS-x64, macOS-arm64, windows-x64]
 
     name: Make ${{ matrix.name }} release
     needs: [build, jlink]
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Download Jar
         uses: actions/download-artifact@v8
@@ -166,6 +177,18 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: jar
+          path: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-x64
+          path: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: macOS-x64
+          path: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: macOS-arm64
           path: release
       - uses: actions/download-artifact@v8
         with:
