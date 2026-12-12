@@ -10,7 +10,6 @@ package suwayomi.tachidesk.graphql.controller
 import io.javalin.http.ContentType
 import io.javalin.http.Context
 import io.javalin.http.HttpStatus
-import io.javalin.websocket.WsConfig
 import suwayomi.tachidesk.graphql.server.TachideskGraphQLServer
 import suwayomi.tachidesk.graphql.server.TemporaryFileStorage
 import suwayomi.tachidesk.graphql.types.AuthMode
@@ -67,14 +66,5 @@ object GraphQLController {
         ctx.contentType("application/octet-stream")
         ctx.header("Content-Disposition", """attachment; filename="${stored.filename}"""")
         ctx.result(stored.path.inputStream())
-    }
-
-    fun webSocket(ws: WsConfig) {
-        ws.onMessage { ctx ->
-            server.handleSubscriptionMessage(ctx)
-        }
-        ws.onClose { ctx ->
-            server.handleSubscriptionDisconnect(ctx)
-        }
     }
 }
