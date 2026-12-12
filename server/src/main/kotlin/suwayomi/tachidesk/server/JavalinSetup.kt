@@ -75,8 +75,6 @@ object JavalinSetup {
 
                 config.jsonMapper(JavalinJackson3())
 
-                WebInterfaceManager.setup(config)
-
                 // config.registerPlugin(OpenApiPlugin(getOpenApiOptions()))
 
                 var connectorAdded = false
@@ -169,14 +167,6 @@ object JavalinSetup {
                                     appendLine("  http://$address:$port")
                                 }
                         }.trimEnd()
-                    }
-                    if (serverConfig.initialOpenInBrowserEnabled.value) {
-                        scope.launch {
-                            withTimeoutOrNull(10.seconds) {
-                                WebInterfaceManager.isSetupComplete.first { it }
-                            }
-                            Browser.openInBrowser()
-                        }
                     }
                 }
             }

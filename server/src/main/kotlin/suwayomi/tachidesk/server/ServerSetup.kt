@@ -366,25 +366,6 @@ fun applicationSetup() {
         ignoreInitialValue = true,
     )
 
-    // create system tray
-    Updates.ENABLE = false
-    serverConfig.subscribeTo(
-        serverConfig.systemTrayEnabled,
-        { systemTrayEnabled ->
-            try {
-                if (systemTrayEnabled) {
-                    SystemTray.create()
-                } else {
-                    SystemTray.remove()
-                }
-            } catch (e: Throwable) {
-                // cover both java.lang.Exception and java.lang.Error
-                logger.error(e) { "Failed to create/remove SystemTray due to" }
-            }
-        },
-        ignoreInitialValue = false,
-    )
-
     setLogLevelFor("org.eclipse.jetty", Level.OFF)
     setLogLevelFor("com.zaxxer.hikari", Level.WARN)
 
@@ -443,14 +424,6 @@ fun applicationSetup() {
 
     // AES/CBC/PKCS7Padding Cypher provider for zh.copymanga
     Security.addProvider(BouncyCastleProvider())
-
-    // start automated backups
-    ProtoBackupExport.scheduleAutomatedBackupTask()
-
-    // start DownloadManager and restore + resume downloads
-    DownloadManager.restoreAndResumeDownloads()
-
-    SyncManager.scheduleSyncTask()
 
     // asynchronously initialize CEF
     GlobalScope.launch {
