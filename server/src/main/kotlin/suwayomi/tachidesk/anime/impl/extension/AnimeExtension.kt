@@ -54,7 +54,7 @@ object AnimeExtension {
     const val METADATA_EXTENSION_LIB = "tachiyomix.extensionLib"
     const val METADATA_CONTENT_WARNING = "tachiyomix.contentWarning"
 
-    const val ANIME_LIB_VERSION = 16.0
+    val SUPPORTED_ANIME_LIB_VERSIONS = setOf(14.0, 16.0)
 
     fun isAnimeExtensionPackage(pkgName: String): Boolean = pkgName.contains(".animeextension.")
 
@@ -124,11 +124,11 @@ object AnimeExtension {
         val libVersionRaw = metaData?.getString(METADATA_EXTENSION_LIB)?.takeUnless { it == "0" }
             ?: versionName.substringBeforeLast('.')
         val libVersion = libVersionRaw.toDoubleOrNull()
-            ?: throw Exception("Unsupported anime extension generation '$libVersionRaw' for $pkgName (only lib 16 is supported)")
-        if (libVersion != ANIME_LIB_VERSION) {
+            ?: throw Exception("Unsupported anime extension generation '$libVersionRaw' for $pkgName (only lib 14 and 16 are supported)")
+        if (libVersion !in SUPPORTED_ANIME_LIB_VERSIONS) {
             throw Exception(
                 "Unsupported anime extension generation $libVersion for $pkgName; " +
-                    "this server supports extensions-lib 16 only"
+                    "this server supports extensions-lib 14 and 16 only"
             )
         }
 
