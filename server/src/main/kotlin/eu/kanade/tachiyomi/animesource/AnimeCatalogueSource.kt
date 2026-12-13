@@ -2,6 +2,8 @@ package eu.kanade.tachiyomi.animesource
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
+import rx.Observable
+import suwayomi.tachidesk.manga.impl.util.lang.awaitSingle
 
 interface AnimeCatalogueSource : AnimeSource {
 
@@ -21,9 +23,7 @@ interface AnimeCatalogueSource : AnimeSource {
      * @since extensions-lib 14
      * @param page the page number to retrieve.
      */
-    suspend fun getPopularAnime(page: Int): AnimesPage {
-       throw Exception("Stub!") 
-    }
+    suspend fun getPopularAnime(page: Int): AnimesPage = fetchPopularAnime(page).awaitSingle()
 
     /**
      * Get a page with a list of anime.
@@ -33,9 +33,11 @@ interface AnimeCatalogueSource : AnimeSource {
      * @param query the search query.
      * @param filters the list of filters to apply.
      */
-    suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
-        throw Exception("Stub!")
-    }
+    suspend fun getSearchAnime(
+        page: Int,
+        query: String,
+        filters: AnimeFilterList,
+    ): AnimesPage = fetchSearchAnime(page, query, filters).awaitSingle()
 
     /**
      * Get a page with a list of latest anime updates.
@@ -43,12 +45,21 @@ interface AnimeCatalogueSource : AnimeSource {
      * @since extensions-lib 14
      * @param page the page number to retrieve.
      */
-    suspend fun getLatestUpdates(page: Int): AnimesPage {
-        throw Exception("Stub!")
-    }
+    suspend fun getLatestUpdates(page: Int): AnimesPage = fetchLatestUpdates(page).awaitSingle()
 
     /**
      * Returns the list of filters for the source.
      */
     fun getFilterList(): AnimeFilterList
+
+    // RxJava API used by extensions-lib 14.
+    fun fetchPopularAnime(page: Int): Observable<AnimesPage> = throw IllegalStateException("Not used")
+
+    fun fetchSearchAnime(
+        page: Int,
+        query: String,
+        filters: AnimeFilterList,
+    ): Observable<AnimesPage> = throw IllegalStateException("Not used")
+
+    fun fetchLatestUpdates(page: Int): Observable<AnimesPage> = throw IllegalStateException("Not used")
 }

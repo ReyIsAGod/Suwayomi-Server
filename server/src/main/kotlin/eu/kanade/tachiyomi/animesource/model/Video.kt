@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animesource.model
 
+import android.net.Uri
 import okhttp3.Headers
 
 /**
@@ -51,7 +52,7 @@ data class TimeStamp(
  */
 @Suppress("unused_parameter")
 data class Video(
-    val videoUrl: String = "",
+    var videoUrl: String = "",
     val videoTitle: String = "",
     val resolution: Int? = null,
     val bitrate: Int? = null,
@@ -66,6 +67,14 @@ data class Video(
     val internalData: String = "",
     val initialized: Boolean = false,
 ) {
+    /** Page URL from extensions-lib 14. Empty for videos built with the lib 16 constructor. */
+    var url: String = ""
+        private set
+
+    /** extensions-lib 14 name for [videoTitle]. */
+    val quality: String
+        get() = videoTitle
+
     @Deprecated(
         message = "Use the new Video constructor",
         level = DeprecationLevel.ERROR,
@@ -86,5 +95,34 @@ data class Video(
         headers = headers,
         subtitleTracks = subtitleTracks,
         audioTracks = audioTracks,
-    )
+    ) {
+        this.url = url
+    }
+
+    @Suppress("DEPRECATION_ERROR", "unused_parameter")
+    @Deprecated("Binary compatibility with extensions-lib 14", level = DeprecationLevel.HIDDEN)
+    constructor(
+        url: String,
+        quality: String,
+        videoUrl: String?,
+        uri: Uri? = null,
+        headers: Headers? = null,
+    ) : this(url, quality, videoUrl, headers)
+
+    @Deprecated("Binary compatibility with extensions-lib 14", level = DeprecationLevel.HIDDEN)
+    fun copy(
+        url: String = this.url,
+        quality: String = this.videoTitle,
+        videoUrl: String? = this.videoUrl,
+        headers: Headers? = this.headers,
+        subtitleTracks: List<Track> = this.subtitleTracks,
+        audioTracks: List<Track> = this.audioTracks,
+    ): Video =
+        copy(
+            videoUrl = videoUrl ?: "null",
+            videoTitle = quality,
+            headers = headers,
+            subtitleTracks = subtitleTracks,
+            audioTracks = audioTracks,
+        ).also { it.url = url }
 }
