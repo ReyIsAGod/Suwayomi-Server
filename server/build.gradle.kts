@@ -165,7 +165,16 @@ tasks {
         archiveVersion.set(getTachideskVersion())
         archiveClassifier.set("")
         destinationDirectory.set(File("$rootDir/server/build"))
-        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+        // EXCLUDE (not INCLUDE): the android stub jar (transitive via
+        // AndroidCompat) also contains classes AndroidCompat implements for
+        // real (android/net/Network, NetworkCapabilities, …) — with INCLUDE
+        // both copies land in the zip and the classloader picks the stub,
+        // which lacks e.g. Network(int) and crashes boot with
+        // NoSuchMethodError from ConnectivityManager.<clinit>. Project
+        // classes are copied before dependency jars, so EXCLUDE keeps the
+        // real implementations and drops the stub duplicates. Service files
+        // are still merged by mergeServiceFiles below.
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
         mergeServiceFiles("META-INF/services")
         dependencies {
             // The deprecated GraalVM js-community POM chain declares `<type>pom</type>`
