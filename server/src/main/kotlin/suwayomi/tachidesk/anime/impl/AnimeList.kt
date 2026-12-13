@@ -20,6 +20,20 @@ object AnimeList {
 
     fun AnimesPage.insertOrUpdate(sourceId: Long): List<Int> =
         transaction {
+            // Some lib-14 sources return SAnimeImpls whose lateinit `url`
+            // was never set (Aniyomi reuses the passed instance, so it never
+            // noticed). Reading `it.url` below would crash the whole fetch —
+            // normalize uninitialized/blank urls to "" so such rows insert
+            // under the empty key instead of failing every details/episode load.
+            val animes =
+                animes.map { a ->
+                    a.apply {
+                        if (runCatching { url }.getOrNull().isNullOrBlank()) {
+                            // Only overwrite a truly unset lateinit; a set-but-blank url stays as-is.
+                            if (runCatching { url }.isFailure) url = ""
+                        }
+                    }
+                }
             val existingUrlsToId =
                 AnimeTable
                     .selectAll()
@@ -75,7 +89,15 @@ object AnimeList {
 
     fun List<SEpisode>.insertOrUpdateEpisodes(animeId: Int): List<Int> =
         transaction {
-            val episodes = this@insertOrUpdateEpisodes
+            // Same lateinit-url hazard as insertOrUpdate: normalize unset
+            // episode urls instead of crashing the whole episode list.
+            val episodes =
+                this@insertOrUpdateEpisodes.map { e ->
+                    e.apply {
+                        if (runCatching { url }.isFailure) url = ""
+                        if (runCatching { name }.isFailure) name = ""
+                    }
+                }
             val existingUrlsToId =
                 EpisodeTable
                     .selectAll()

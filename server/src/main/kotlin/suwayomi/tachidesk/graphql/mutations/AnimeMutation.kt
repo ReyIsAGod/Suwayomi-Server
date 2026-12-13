@@ -116,6 +116,15 @@ class AnimeMutation {
                         initialized = row[AnimeTable.initialized]
                     }
                 val details = source.getAnimeDetails(sAnime)
+                // Some lib-14 sources' animeDetailsParse returns a FRESH
+                // SAnimeImpl without setting `url` (Aniyomi reuses the
+                // passed-in instance, so it never noticed). insertOrUpdate
+                // keys rows by url and crashes on the uninitialized lateinit
+                // — copy the stored row's url (and title when unset/blank)
+                // onto the result so the row updates in place.
+                runCatching { details.url }.getOrNull() ?: run { details.url = sAnime.url }
+                runCatching { details.title }.getOrNull().takeIf { !it.isNullOrBlank() }
+                    ?: run { details.title = sAnime.title }
                 eu.kanade.tachiyomi.animesource.model.AnimesPage(listOf(details), false).insertOrUpdate(sourceId)
                 animeType =
                     AnimeType(
