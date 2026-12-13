@@ -6,11 +6,8 @@ import java.sql.ResultSet
 import kotlin.random.Random
 import kotlin.time.Clock
 
-@Deprecated("Removed, but needs to be kept due to migrations")
-class UpdateMangaVersionTrigger : DeprecatedTrigger()
-
 @Suppress("unused")
-class UpdateMangaUserVersionTrigger : TriggerAdapter() {
+class UpdateMangaVersionTrigger : TriggerAdapter() {
     override fun fire(
         conn: Connection,
         oldRow: ResultSet,
@@ -18,8 +15,9 @@ class UpdateMangaUserVersionTrigger : TriggerAdapter() {
     ) {
         val isSyncing = newRow.getBoolean("is_syncing")
         val hasChanged =
-            oldRow.getBoolean("in_library") != newRow.getBoolean("in_library") ||
-                oldRow.getLong("in_library_at") != newRow.getLong("in_library_at")
+            oldRow.getString("url") != newRow.getString("url") ||
+                oldRow.getString("description") != newRow.getString("description") ||
+                oldRow.getBoolean("in_library") != newRow.getBoolean("in_library")
 
         if (!isSyncing && hasChanged) {
             val currentVersion = newRow.getLong("version")
@@ -28,11 +26,8 @@ class UpdateMangaUserVersionTrigger : TriggerAdapter() {
     }
 }
 
-@Deprecated("Removed, but needs to be kept due to migrations")
-class UpdateChapterAndMangaVersionTrigger : DeprecatedTrigger()
-
 @Suppress("unused")
-class UpdateChapterUserVersionTrigger : TriggerAdapter() {
+class UpdateChapterAndMangaVersionTrigger : TriggerAdapter() {
     override fun fire(
         conn: Connection,
         oldRow: ResultSet,
@@ -63,25 +58,19 @@ private fun ResultSet.stampLastModifiedAt(
     updateLong("last_modified_at", Clock.System.now().epochSeconds)
 }
 
-@Deprecated("Removed, but needs to be kept due to migrations")
-class UpdateMangaLastModifiedAtTrigger : DeprecatedTrigger()
-
 @Suppress("unused")
-class UpdateMangaUserLastModifiedAtTrigger : TriggerAdapter() {
+class UpdateMangaLastModifiedAtTrigger : TriggerAdapter() {
     override fun fire(
         conn: Connection,
         oldRow: ResultSet?,
         newRow: ResultSet,
     ) {
-        newRow.stampLastModifiedAt(oldRow, listOf("in_library", "in_library_at", "version"))
+        newRow.stampLastModifiedAt(oldRow, listOf("url", "description", "in_library", "version"))
     }
 }
 
-@Deprecated("Removed, but needs to be kept due to migrations")
-class UpdateChapterLastModifiedAtTrigger : DeprecatedTrigger()
-
 @Suppress("unused")
-class UpdateChapterUserLastModifiedAtTrigger : TriggerAdapter() {
+class UpdateChapterLastModifiedAtTrigger : TriggerAdapter() {
     override fun fire(
         conn: Connection,
         oldRow: ResultSet?,
@@ -91,43 +80,11 @@ class UpdateChapterUserLastModifiedAtTrigger : TriggerAdapter() {
     }
 }
 
-@Suppress("unused")
-class UpdateMangaBumpUserVersionsTrigger : TriggerAdapter() {
-    override fun fire(
-        conn: Connection,
-        oldRow: ResultSet,
-        newRow: ResultSet,
-    ) {
-        val hasChanged =
-            oldRow.getString("url") != newRow.getString("url") ||
-                oldRow.getString("description") != newRow.getString("description")
-
-        if (hasChanged) {
-            val mangaId = newRow.getInt("id")
-            // language=h2
-            conn
-                .prepareStatement(
-                    "UPDATE MANGAUSER SET version = version + 1, last_modified_at = ? " +
-                        "WHERE manga = ? AND NOT is_syncing",
-                ).use {
-                    it.setLong(1, Clock.System.now().epochSeconds)
-                    it.setInt(2, mangaId)
-                    it.executeUpdate()
-                }
-        }
-    }
-}
-
-private fun Connection.bumpMangaUserVersion(
-    mangaId: Int,
-    userId: Int,
-) {
-    // language=h2
+private fun Connection.bumpMangaVersion(mangaId: Int) {
     prepareStatement(
-        "UPDATE MANGAUSER SET version = version + 1 WHERE manga = ? AND user_id = ? AND NOT is_syncing",
+        "UPDATE MANGA SET version = version + 1 WHERE id = ? AND NOT is_syncing",
     ).use {
         it.setInt(1, mangaId)
-        it.setInt(2, userId)
         it.executeUpdate()
     }
 }
@@ -139,7 +96,7 @@ class InsertMangaCategoryUpdateVersionTrigger : TriggerAdapter() {
         oldRow: ResultSet?,
         newRow: ResultSet,
     ) {
-        conn.bumpMangaUserVersion(newRow.getInt("manga"), newRow.getInt("user_id"))
+        conn.bumpMangaVersion(newRow.getInt("manga"))
     }
 }
 
@@ -150,7 +107,7 @@ class DeleteMangaCategoryUpdateVersionTrigger : TriggerAdapter() {
         oldRow: ResultSet,
         newRow: ResultSet?,
     ) {
-        conn.bumpMangaUserVersion(oldRow.getInt("manga"), oldRow.getInt("user_id"))
+        conn.bumpMangaVersion(oldRow.getInt("manga"))
     }
 }
 
@@ -161,8 +118,8 @@ class TrackRecordUpdateMangaVersionTrigger : TriggerAdapter() {
         oldRow: ResultSet?,
         newRow: ResultSet?,
     ) {
-        val row = (newRow ?: oldRow) ?: return
-        conn.bumpMangaUserVersion(row.getInt("manga_id"), row.getInt("user_id"))
+        val mangaId = (newRow ?: oldRow)?.getInt("manga_id") ?: return
+        conn.bumpMangaVersion(mangaId)
     }
 }
 

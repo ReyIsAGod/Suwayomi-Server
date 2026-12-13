@@ -19,8 +19,7 @@ class DownloadChapter(
     var state: DownloadState = Queued,
     var progress: Float = 0f,
     var tries: Int = 0,
-    var errorMessage: String? = null,
 ) {
     override fun toString(): String =
-        "${manga.title} ($mangaId) - ${chapter.name} (${chapter.id}) | state= $state, tries= $tries, progress= $progress, errorMessage= $errorMessage"
+        "${manga.title} ($mangaId) - ${chapter.name} (${chapter.id}) | state= $state, tries= $tries, progress= $progress"
 }

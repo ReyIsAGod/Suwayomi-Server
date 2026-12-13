@@ -2,7 +2,6 @@ package suwayomi.tachidesk.manga.impl.track.tracker.anilist
 
 import android.annotation.StringRes
 import io.github.oshai.kotlinlogging.KotlinLogging
-import io.github.reactivecircus.cache4k.Cache
 import kotlinx.serialization.json.Json
 import suwayomi.tachidesk.manga.impl.track.tracker.DeletableTracker
 import suwayomi.tachidesk.manga.impl.track.tracker.Tracker
@@ -12,8 +11,6 @@ import suwayomi.tachidesk.manga.impl.track.tracker.model.Track
 import suwayomi.tachidesk.manga.impl.track.tracker.model.TrackSearch
 import uy.kohesive.injekt.injectLazy
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Duration.Companion.hours
 
 class Anilist(
     id: Int,
@@ -36,22 +33,9 @@ class Anilist(
 
     private val json: Json by injectLazy()
 
-    private val interceptors = ConcurrentHashMap<Int, AnilistInterceptor>()
-    private val apis =
-        Cache
-            .Builder<Int, AnilistApi>()
-            .expireAfterAccess(1.hours)
-            .build()
+    private val interceptor by lazy { AnilistInterceptor(this) }
 
-    fun interceptor(userId: Int): AnilistInterceptor =
-        interceptors.getOrPut(userId) {
-            AnilistInterceptor(userId, this)
-        }
-
-    suspend fun api(userId: Int): AnilistApi =
-        apis.get(userId) {
-            AnilistApi(client, interceptor(userId))
-        }
+    private val api by lazy { AnilistApi(client, interceptor) }
 
     override val supportsReadingDates: Boolean = true
 
@@ -81,8 +65,8 @@ class Anilist(
 
     override fun getCompletionStatus(): Int = COMPLETED
 
-    override fun getScoreList(userId: Int): List<String> =
-        when (trackPreferences.getScoreType(userId, this)) {
+    override fun getScoreList(): List<String> =
+        when (trackPreferences.getScoreType(this)) {
             // 10 point
             POINT_10 -> IntRange(0, 10).map(Int::toString)
 
@@ -101,11 +85,8 @@ class Anilist(
             else -> throw Exception("Unknown score type")
         }
 
-    override fun indexToScore(
-        userId: Int,
-        index: Int,
-    ): Double =
-        when (trackPreferences.getScoreType(userId, this)) {
+    override fun indexToScore(index: Int): Double =
+        when (trackPreferences.getScoreType(this)) {
             // 10 point
             POINT_10 -> {
                 index * 10.0
@@ -142,12 +123,9 @@ class Anilist(
             }
         }
 
-    override fun displayScore(
-        userId: Int,
-        track: Track,
-    ): String {
+    override fun displayScore(track: Track): String {
         val score = track.score
-        return when (val type = trackPreferences.getScoreType(userId, this)) {
+        return when (val type = trackPreferences.getScoreType(this)) {
             POINT_5 -> {
                 when (score) {
                     0.0 -> "0 ★"
@@ -170,20 +148,16 @@ class Anilist(
         }
     }
 
-    private suspend fun add(
-        userId: Int,
-        track: Track,
-    ): Track = api(userId).addLibManga(track)
+    private suspend fun add(track: Track): Track = api.addLibManga(track)
 
     override suspend fun update(
-        userId: Int,
         track: Track,
         didReadChapter: Boolean,
     ): Track {
         // If user was using API v1 fetch library_id
         if (track.library_id == null || track.library_id!! == 0L) {
             val libManga =
-                api(userId).findLibManga(track, getUsername(userId).toInt())
+                api.findLibManga(track, getUsername().toInt())
                     ?: throw Exception("$track not found on user library")
             track.library_id = libManga.library_id
         }
@@ -202,27 +176,23 @@ class Anilist(
             }
         }
 
-        return api(userId).updateLibManga(track)
+        return api.updateLibManga(track)
     }
 
-    override suspend fun delete(
-        userId: Int,
-        track: Track,
-    ) {
+    override suspend fun delete(track: Track) {
         if (track.library_id == null || track.library_id!! == 0L) {
-            val libManga = api(userId).findLibManga(track, getUsername(userId).toInt()) ?: return
+            val libManga = api.findLibManga(track, getUsername().toInt()) ?: return
             track.library_id = libManga.library_id
         }
 
-        api(userId).deleteLibManga(track)
+        api.deleteLibManga(track)
     }
 
     override suspend fun bind(
-        userId: Int,
         track: Track,
         hasReadChapters: Boolean,
     ): Track {
-        val remoteTrack = api(userId).findLibManga(track, getUsername(userId).toInt())
+        val remoteTrack = api.findLibManga(track, getUsername().toInt())
         return if (remoteTrack != null) {
             track.copyPersonalFrom(remoteTrack, copyRemotePrivate = false)
             track.library_id = remoteTrack.library_id
@@ -232,25 +202,19 @@ class Anilist(
                 track.status = if (!isRereading && hasReadChapters) READING else track.status
             }
 
-            update(userId, track)
+            update(track)
         } else {
             // Set default fields if it's not found in the list
             track.status = if (hasReadChapters) READING else PLAN_TO_READ
             track.score = 0.0
-            add(userId, track)
+            add(track)
         }
     }
 
-    override suspend fun search(
-        userId: Int,
-        query: String,
-    ): List<TrackSearch> = api(userId).search(query)
+    override suspend fun search(query: String): List<TrackSearch> = api.search(query)
 
-    override suspend fun refresh(
-        userId: Int,
-        track: Track,
-    ): Track {
-        val remoteTrack = api(userId).getLibManga(track, getUsername(userId).toInt())
+    override suspend fun refresh(track: Track): Track {
+        val remoteTrack = api.getLibManga(track, getUsername().toInt())
         track.copyPersonalFrom(remoteTrack)
         track.title = remoteTrack.title
         track.total_chapters = remoteTrack.total_chapters
@@ -259,47 +223,37 @@ class Anilist(
 
     override fun authUrl(): String = AnilistApi.authUrl().toString()
 
-    override suspend fun authCallback(
-        userId: Int,
-        url: String,
-    ) {
+    override suspend fun authCallback(url: String) {
         val token = url.extractToken("access_token") ?: throw IOException("cannot find token")
-        login(userId, token)
+        login(token)
     }
 
     override suspend fun loginImpl(
-        userId: Int,
         username: String,
         password: String,
-    ) = login(userId, password)
+    ) = login(password)
 
-    private suspend fun login(
-        userId: Int,
-        token: String,
-    ) {
-        val oauth = api(userId).createOAuth(token)
-        interceptor(userId).setAuth(oauth)
-        val (username, scoreType) = api(userId).getCurrentUser()
-        trackPreferences.setScoreType(userId, this, scoreType)
-        saveCredentials(userId, username.toString(), oauth.accessToken)
+    private suspend fun login(token: String) {
+        val oauth = api.createOAuth(token)
+        interceptor.setAuth(oauth)
+        val (username, scoreType) = api.getCurrentUser()
+        trackPreferences.setScoreType(this, scoreType)
+        saveCredentials(username.toString(), oauth.accessToken)
     }
 
-    override suspend fun logout(userId: Int) {
-        super.logout(userId)
-        trackPreferences.setTrackToken(userId, this, null)
-        interceptor(userId).setAuth(null)
+    override fun logout() {
+        super.logout()
+        trackPreferences.setTrackToken(this, null)
+        interceptor.setAuth(null)
     }
 
-    fun saveOAuth(
-        userId: Int,
-        oAuth: ALOAuth?,
-    ) {
-        trackPreferences.setTrackToken(userId, this, json.encodeToString(oAuth))
+    fun saveOAuth(oAuth: ALOAuth?) {
+        trackPreferences.setTrackToken(this, json.encodeToString(oAuth))
     }
 
-    fun loadOAuth(userId: Int): ALOAuth? =
+    fun loadOAuth(): ALOAuth? =
         try {
-            json.decodeFromString<ALOAuth>(trackPreferences.getTrackToken(userId, this)!!)
+            json.decodeFromString<ALOAuth>(trackPreferences.getTrackToken(this)!!)
         } catch (e: Exception) {
             logger.error(e) { "loadOAuth err" }
             null

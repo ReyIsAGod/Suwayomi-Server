@@ -12,13 +12,6 @@ import suwayomi.tachidesk.server.serverConfig
 sealed class UserType {
     class Admin(
         val id: Int,
-        val roles: List<UserRole> = listOf(UserRole.ADMIN),
-    ) : UserType()
-
-    class User(
-        val id: Int,
-        val permissions: List<UserPermission>,
-        val roles: List<UserRole> = listOf(UserRole.USER),
     ) : UserType()
 
     data object Visitor : UserType()
@@ -27,7 +20,6 @@ sealed class UserType {
 fun UserType.requireUser(): Int =
     when (this) {
         is UserType.Admin -> id
-        is UserType.User -> id
         UserType.Visitor -> throw UnauthorizedException()
     }
 
@@ -45,13 +37,9 @@ fun UserType.requireUserWithBasicFallback(ctx: Context): Int =
             ctx.header("WWW-Authenticate", "Basic")
             throw UnauthorizedException()
         }
-
-        is UserType.User -> {
-            id
-        }
     }
 
-suspend fun getUserFromToken(token: String?): UserType {
+fun getUserFromToken(token: String?): UserType {
     if (serverConfig.authMode.value != AuthMode.UI_LOGIN) {
         return UserType.Admin(1)
     }
@@ -63,24 +51,7 @@ suspend fun getUserFromToken(token: String?): UserType {
     return Jwt.verifyJwt(token)
 }
 
-fun UserType.requirePermissions(vararg permissions: UserPermission) {
-    when (this) {
-        is UserType.Admin -> {}
-
-        is UserType.User -> {
-            val userPermissions = this.permissions
-            if (!permissions.all { it in userPermissions }) {
-                throw ForbiddenException()
-            }
-        }
-
-        UserType.Visitor -> {
-            throw UnauthorizedException()
-        }
-    }
-}
-
-suspend fun getUserFromContext(ctx: Context): UserType {
+fun getUserFromContext(ctx: Context): UserType {
     fun cookieValid(): Boolean {
         val username = ctx.sessionAttribute<String>("logged-in") ?: return false
         return username == serverConfig.authUsername.value
@@ -105,7 +76,7 @@ suspend fun getUserFromContext(ctx: Context): UserType {
     }
 }
 
-suspend fun getUserFromWsContext(ctx: WsConnectContext): UserType {
+fun getUserFromWsContext(ctx: WsConnectContext): UserType {
     fun cookieValid(): Boolean {
         val username = ctx.sessionAttribute<String>("logged-in") ?: return false
         return username == serverConfig.authUsername.value
@@ -123,7 +94,7 @@ suspend fun getUserFromWsContext(ctx: WsConnectContext): UserType {
 
         AuthMode.UI_LOGIN -> {
             val authentication =
-                ctx.header(Header.AUTHORIZATION) ?: ctx.cookie("suwayomi-server-token")
+                ctx.header(Header.AUTHORIZATION) ?: ctx.header("Sec-WebSocket-Protocol") ?: ctx.cookie("suwayomi-server-token")
             val token = authentication?.substringAfter("Bearer ") ?: ctx.queryParam("token")
 
             getUserFromToken(token)

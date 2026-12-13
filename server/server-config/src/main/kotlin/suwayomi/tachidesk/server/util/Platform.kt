@@ -3,6 +3,7 @@ package suwayomi.tachidesk.server.util
 import suwayomi.tachidesk.graphql.types.JvmInfo
 import suwayomi.tachidesk.graphql.types.OSInfo
 import java.awt.GraphicsEnvironment
+import java.lang.System
 import kotlin.io.path.Path
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readLines
@@ -208,19 +209,6 @@ sealed class ARCH(
         name: String,
     ) : ARCH(name, "riscv", "riscv32", "riscv64")
 
-    class PPC64(
-        name: String,
-    ) : ARCH(name, "ppc64", "ppc64le")
-
-    class S390X(
-        name: String,
-    ) : ARCH(name, "s390x")
-
-    // Matches no aliases, so architecture-specific downloads (e.g. CEF) are not found
-    class Unknown(
-        name: String,
-    ) : ARCH(name)
-
     private fun matches(value: String): Boolean = aliases.any { value.startsWith(it, ignoreCase = true) }
 
     companion object {
@@ -231,14 +219,12 @@ sealed class ARCH(
                 ::ARM64,
                 ::ARM,
                 ::RISCV,
-                ::PPC64,
-                ::S390X,
             )
 
         fun from(name: String): ARCH =
             types
                 .map { it(name) }
                 .firstOrNull { it.matches(name) }
-                ?: Unknown(name)
+                ?: throw UnsupportedOperationException("Unsupported architecture: $name")
     }
 }

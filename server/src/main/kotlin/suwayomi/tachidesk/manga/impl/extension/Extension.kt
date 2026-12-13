@@ -76,7 +76,6 @@ import kotlin.io.path.deleteExisting
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.div
-import kotlin.io.path.exists
 import kotlin.io.path.inputStream
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.isSameFileAs
@@ -103,6 +102,11 @@ object Extension {
         pkgName: String,
         isUpdate: Boolean = false,
     ): String {
+        // F4: anime packages route to the anime loader (server-as-truth);
+        // everything else keeps the original manga path byte-for-byte.
+        if (suwayomi.tachidesk.anime.impl.extension.AnimeExtension.isAnimeExtensionPackage(pkgName)) {
+            return suwayomi.tachidesk.anime.impl.extension.AnimeExtension.installExtensionByPkg(pkgName, isUpdate)
+        }
         logger.debug { "Installing $pkgName" }
         val extension =
             transaction {
@@ -484,7 +488,7 @@ object Extension {
                         contentWarning = contentWarning,
                     )
 
-                    val removeOldJarFile = oldJarFile != null && oldJarFile.exists() && !jarFile.isSameFileAs(oldJarFile)
+                    val removeOldJarFile = oldJarFile != null && !jarFile.isSameFileAs(oldJarFile)
                     if (removeOldJarFile) {
                         tryToDeleteFile(oldJarFile)
                     }
@@ -735,6 +739,10 @@ object Extension {
     }
 
     fun uninstallExtension(pkgName: String) {
+        if (suwayomi.tachidesk.anime.impl.extension.AnimeExtension.isAnimeExtensionPackage(pkgName)) {
+            suwayomi.tachidesk.anime.impl.extension.AnimeExtension.uninstallExtension(pkgName)
+            return
+        }
         logger.debug { "Uninstalling $pkgName" }
 
         transaction {
@@ -762,6 +770,9 @@ object Extension {
     }
 
     suspend fun updateExtension(pkgName: String): String {
+        if (suwayomi.tachidesk.anime.impl.extension.AnimeExtension.isAnimeExtensionPackage(pkgName)) {
+            return suwayomi.tachidesk.anime.impl.extension.AnimeExtension.updateExtension(pkgName)
+        }
         val targetExtension =
             checkNotNull(ExtensionsList.updateMap[pkgName]) {
                 "Extension update information for \"$pkgName\" missing. Refetch the extensions"

@@ -13,41 +13,31 @@ import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
-import org.jetbrains.exposed.v1.core.leftJoin
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
-import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.statements.toExecutable
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
-import suwayomi.tachidesk.global.impl.sync.SyncYomiSyncService
 import suwayomi.tachidesk.manga.model.dataclass.CategoryDataClass
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.CategoryMetaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.MangaUserTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.manga.model.table.toDataClass
 
 object Category {
     /**
      * The new category will be placed at the end of the list
      */
-    fun createCategory(
-        userId: Int,
-        name: String,
-    ): Int = createCategories(userId, listOf(name)).first()
+    fun createCategory(name: String): Int = createCategories(listOf(name)).first()
 
-    fun createCategories(
-        userId: Int,
-        names: List<String>,
-    ): List<Int> =
+    fun createCategories(names: List<String>): List<Int> =
         transaction {
-            val categoryIdToName = getCategoryList(userId).associate { it.id to it.name.lowercase() }
+            val categoryIdToName = getCategoryList().associate { it.id to it.name.lowercase() }
 
             val categoriesToCreate =
                 names
@@ -60,15 +50,14 @@ object Category {
                     .batchInsert(categoriesToCreate) {
                         this[CategoryTable.name] = it
                         this[CategoryTable.order] = Int.MAX_VALUE
-                        this[CategoryTable.user] = userId
                     }.associate { it[CategoryTable.name] to it[CategoryTable.id].value }
 
-            normalizeCategories(userId)
+            normalizeCategories()
 
             names.map {
                 // creating a category named Default is illegal
                 if (it.equals(DEFAULT_CATEGORY_NAME, true)) {
-                    getDefaultCategoryId(userId)!!
+                    DEFAULT_CATEGORY_ID
                 } else {
                     newCategoryIdsByName[it] ?: categoryIdToName.entries.find { (_, name) -> name.equals(it, true) }!!.key
                 }
@@ -76,27 +65,22 @@ object Category {
         }
 
     fun updateCategory(
-        userId: Int,
         categoryId: Int,
         name: String?,
         isDefault: Boolean?,
         includeInUpdate: Int?,
         includeInDownload: Int?,
     ) {
-        val defaultCategoryId = getDefaultCategoryId(userId)
-        if (categoryId == defaultCategoryId && includeInDownload == null && includeInUpdate == null) {
-            return
-        }
         transaction {
-            CategoryTable.update({ CategoryTable.id eq categoryId and (CategoryTable.user eq userId) }) {
+            CategoryTable.update({ CategoryTable.id eq categoryId }) {
                 if (
-                    categoryId != defaultCategoryId &&
+                    categoryId != DEFAULT_CATEGORY_ID &&
                     name != null &&
                     !name.equals(DEFAULT_CATEGORY_NAME, ignoreCase = true)
                 ) {
                     it[CategoryTable.name] = name
                 }
-                if (categoryId != defaultCategoryId && isDefault != null) it[CategoryTable.isDefault] = isDefault
+                if (categoryId != DEFAULT_CATEGORY_ID && isDefault != null) it[CategoryTable.isDefault] = isDefault
                 if (includeInUpdate != null) it[CategoryTable.includeInUpdate] = includeInUpdate
                 if (includeInDownload != null) it[CategoryTable.includeInDownload] = includeInDownload
             }
@@ -107,7 +91,6 @@ object Category {
      * Move the category from order number `from` to `to`
      */
     fun reorderCategory(
-        userId: Int,
         from: Int,
         to: Int,
     ) {
@@ -117,32 +100,31 @@ object Category {
                 CategoryTable
                     .selectAll()
                     .where {
-                        CategoryTable.isDefaultCategory eq false and (CategoryTable.user eq userId)
+                        CategoryTable.id neq DEFAULT_CATEGORY_ID
                     }.orderBy(CategoryTable.order to SortOrder.ASC)
                     .toMutableList()
             categories.add(to - 1, categories.removeAt(from - 1))
             categories.forEachIndexed { index, cat ->
-                CategoryTable.update({ CategoryTable.id eq cat[CategoryTable.id].value and (CategoryTable.user eq userId) }) {
+                CategoryTable.update({ CategoryTable.id eq cat[CategoryTable.id].value }) {
                     it[CategoryTable.order] = index + 1
                 }
             }
-            normalizeCategories(userId)
+            normalizeCategories()
         }
     }
 
     /** Move the category to 1-based [position] among the non-default categories, ignoring raw order values. */
     fun moveCategoryToPosition(
-        userId: Int,
         categoryId: Int,
         position: Int,
     ) {
         require(position > 0) { "'position' must be > 0" }
-        if (categoryId == getDefaultCategoryId(userId)) return
+        if (categoryId == DEFAULT_CATEGORY_ID) return
         transaction {
             val categories =
                 CategoryTable
                     .selectAll()
-                    .where { CategoryTable.isDefaultCategory eq false and (CategoryTable.user eq userId) }
+                    .where { CategoryTable.id neq DEFAULT_CATEGORY_ID }
                     .orderBy(CategoryTable.order to SortOrder.ASC, CategoryTable.id to SortOrder.ASC)
                     .toMutableList()
             val from = categories.indexOfFirst { it[CategoryTable.id].value == categoryId }
@@ -150,45 +132,30 @@ object Category {
             categories.add((position - 1).coerceAtMost(categories.size - 1), categories.removeAt(from))
             categories.forEachIndexed { index, cat ->
                 if (cat[CategoryTable.order] != index + 1) {
-                    CategoryTable.update({
-                        CategoryTable.id eq cat[CategoryTable.id].value and (CategoryTable.user eq userId)
-                    }) {
+                    CategoryTable.update({ CategoryTable.id eq cat[CategoryTable.id].value }) {
                         it[CategoryTable.order] = index + 1
                     }
                 }
             }
-            normalizeCategories(userId)
+            normalizeCategories()
         }
     }
 
-    fun removeCategory(
-        userId: Int,
-        categoryId: Int,
-    ) {
-        if (categoryId == getDefaultCategoryId(userId)) return
+    fun removeCategory(categoryId: Int) {
+        if (categoryId == DEFAULT_CATEGORY_ID) return
         transaction {
-            val uid =
-                CategoryTable
-                    .selectAll()
-                    .where { CategoryTable.id eq categoryId and (CategoryTable.user eq userId) }
-                    .firstOrNull()
-                    ?.get(CategoryTable.uid)
-            CategoryTable.deleteWhere { CategoryTable.id eq categoryId and (CategoryTable.user eq userId) }
-            normalizeCategories(userId)
-            if (uid != null) {
-                SyncYomiSyncService.rememberDeletedCategory(userId, uid)
-            }
+            CategoryTable.deleteWhere { CategoryTable.id eq categoryId }
+            normalizeCategories()
         }
     }
 
     /** make sure category order numbers starts from 1 and is consecutive */
-    fun normalizeCategories(userId: Int) {
+    fun normalizeCategories() {
         transaction {
             CategoryTable
                 .selectAll()
-                .where { (CategoryTable.user eq userId) }
                 .orderBy(CategoryTable.order to SortOrder.ASC)
-                .sortedWith(compareBy({ !it[CategoryTable.isDefaultCategory] }, { it[CategoryTable.order] }))
+                .sortedWith(compareBy({ it[CategoryTable.id].value != 0 }, { it[CategoryTable.order] }))
                 .forEachIndexed { index, cat ->
                     CategoryTable.update({ CategoryTable.id eq cat[CategoryTable.id].value }) {
                         it[CategoryTable.order] = index
@@ -197,135 +164,87 @@ object Category {
         }
     }
 
-    private fun needsDefaultCategory(userId: Int) =
+    private fun needsDefaultCategory() =
         transaction {
             MangaTable
-                .getWithUserData(userId)
-                .leftJoin(
-                    CategoryMangaTable,
-                    onColumn = { MangaTable.id },
-                    otherColumn = { CategoryMangaTable.manga },
-                    additionalConstraint = { CategoryMangaTable.user eq userId },
-                ).selectAll()
-                .where { MangaUserTable.inLibrary eq true }
+                .leftJoin(CategoryMangaTable)
+                .selectAll()
+                .where { MangaTable.inLibrary eq true }
                 .andWhere { CategoryMangaTable.manga.isNull() }
                 .empty()
                 .not()
         }
 
+    const val DEFAULT_CATEGORY_ID = 0
     const val DEFAULT_CATEGORY_NAME = "Default"
 
-    fun getDefaultCategory(userId: Int): CategoryDataClass? =
+    fun getCategoryList(): List<CategoryDataClass> =
         transaction {
             CategoryTable
                 .selectAll()
-                .where { CategoryTable.user eq userId and (CategoryTable.isDefaultCategory eq true) }
-                .firstOrNull()
-                ?.let { CategoryTable.toDataClass(it) }
-        }
-
-    fun getDefaultCategoryId(userId: Int): Int? =
-        transaction {
-            CategoryTable
-                .select(CategoryTable.id)
-                .where { CategoryTable.user eq userId and (CategoryTable.isDefaultCategory eq true) }
-                .firstOrNull()
-                ?.get(CategoryTable.id)
-                ?.value
-        }
-
-    fun getCategoryList(
-        userId: Int,
-        includeDefault: Boolean = false,
-    ): List<CategoryDataClass> =
-        transaction {
-            CategoryTable
-                .selectAll()
-                .where { CategoryTable.user eq userId }
                 .orderBy(CategoryTable.order to SortOrder.ASC)
                 .let {
-                    if (needsDefaultCategory(userId) || includeDefault) {
+                    if (needsDefaultCategory()) {
                         it
                     } else {
-                        it.andWhere { CategoryTable.isDefaultCategory eq false }
+                        it.andWhere { CategoryTable.id neq DEFAULT_CATEGORY_ID }
                     }
                 }.map {
                     CategoryTable.toDataClass(it)
                 }
         }
 
-    fun getCategoryById(
-        userId: Int,
-        categoryId: Int,
-    ): CategoryDataClass? =
+    fun getCategoryById(categoryId: Int): CategoryDataClass? =
         transaction {
-            CategoryTable.selectAll().where { CategoryTable.id eq categoryId and (CategoryTable.user eq userId) }.firstOrNull()?.let {
+            CategoryTable.selectAll().where { CategoryTable.id eq categoryId }.firstOrNull()?.let {
                 CategoryTable.toDataClass(it)
             }
         }
 
-    fun getCategorySize(
-        userId: Int,
-        categoryId: Int,
-    ): Int =
+    fun getCategorySize(categoryId: Int): Int =
         transaction {
-            if (categoryId == getDefaultCategoryId(userId)) {
+            if (categoryId == DEFAULT_CATEGORY_ID) {
                 MangaTable
-                    .getWithUserData(userId)
-                    .leftJoin(
-                        CategoryMangaTable,
-                        onColumn = { MangaTable.id },
-                        otherColumn = { CategoryMangaTable.manga },
-                        additionalConstraint = { CategoryMangaTable.user eq userId },
-                    ).selectAll()
-                    .where { MangaUserTable.inLibrary eq true }
+                    .leftJoin(CategoryMangaTable)
+                    .selectAll()
+                    .where { MangaTable.inLibrary eq true }
                     .andWhere { CategoryMangaTable.manga.isNull() }
             } else {
                 CategoryMangaTable
-                    .leftJoin(MangaTable.getWithUserData(userId))
+                    .leftJoin(MangaTable)
                     .selectAll()
-                    .where { CategoryMangaTable.category eq categoryId and (CategoryMangaTable.user eq userId) }
-                    .andWhere { MangaUserTable.inLibrary eq true }
+                    .where { CategoryMangaTable.category eq categoryId }
+                    .andWhere { MangaTable.inLibrary eq true }
             }.count().toInt()
         }
 
-    fun getCategoryMetaMap(
-        userId: Int,
-        categoryId: Int,
-    ): Map<String, String> =
+    fun getCategoryMetaMap(categoryId: Int): Map<String, String> =
         transaction {
             CategoryMetaTable
                 .selectAll()
-                .where { CategoryMetaTable.ref eq categoryId and (CategoryMetaTable.user eq userId) }
+                .where { CategoryMetaTable.ref eq categoryId }
                 .associate { it[CategoryMetaTable.key] to it[CategoryMetaTable.value] }
         }
 
-    fun getCategoriesMetaMaps(
-        userId: Int,
-        ids: List<Int>,
-    ): Map<Int, Map<String, String>> =
+    fun getCategoriesMetaMaps(ids: List<Int>): Map<Int, Map<String, String>> =
         transaction {
             CategoryMetaTable
                 .selectAll()
-                .where { CategoryMetaTable.ref inList ids and (CategoryMetaTable.user eq userId) }
+                .where { CategoryMetaTable.ref inList ids }
                 .groupBy { it[CategoryMetaTable.ref].value }
                 .mapValues { it.value.associate { it[CategoryMetaTable.key] to it[CategoryMetaTable.value] } }
                 .withDefault { emptyMap() }
         }
 
     fun modifyMeta(
-        userId: Int,
         categoryId: Int,
         key: String,
         value: String,
     ) {
-        modifyCategoriesMetas(userId, mapOf(categoryId to mapOf(key to value)))
+        modifyCategoriesMetas(mapOf(categoryId to mapOf(key to value)))
     }
 
-    fun modifyCategoriesMetas(
-        userId: Int,
-        metaByCategoryId: Map<Int, Map<String, String>>,
-    ) {
+    fun modifyCategoriesMetas(metaByCategoryId: Map<Int, Map<String, String>>) {
         transaction {
             val categoryIds = metaByCategoryId.keys
             val metaKeys = metaByCategoryId.flatMap { it.value.keys }
@@ -333,10 +252,8 @@ object Category {
             val dbMetaByCategoryId =
                 CategoryMetaTable
                     .selectAll()
-                    .where {
-                        (CategoryMetaTable.ref inList categoryIds) and (CategoryMetaTable.key inList metaKeys) and
-                            (CategoryMetaTable.user eq userId)
-                    }.groupBy { it[CategoryMetaTable.ref].value }
+                    .where { (CategoryMetaTable.ref inList categoryIds) and (CategoryMetaTable.key inList metaKeys) }
+                    .groupBy { it[CategoryMetaTable.ref].value }
 
             val existingMetaByMetaId =
                 categoryIds.flatMap { categoryId ->
@@ -376,7 +293,6 @@ object Category {
                     this[CategoryMetaTable.ref] = EntityID(categoryId, CategoryTable)
                     this[CategoryMetaTable.key] = entry.key
                     this[CategoryMetaTable.value] = entry.value
-                    this[CategoryMetaTable.user] = userId
                 }
             }
         }

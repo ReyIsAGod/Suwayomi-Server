@@ -97,3 +97,10 @@ fun CefBrowser.dispose() {
     setCloseAllowed()
     close(true)
 }
+
+// Compat for slim's KcefWebView: upstream removed the JsHandler message-router
+// (evaluateJavaScript now goes through DevTools), so disposing the client is
+// enough — there is no per-client handler registry to clean up anymore.
+fun org.cef.CefClient.disposeWithJsHandler() {
+    dispose()
+}

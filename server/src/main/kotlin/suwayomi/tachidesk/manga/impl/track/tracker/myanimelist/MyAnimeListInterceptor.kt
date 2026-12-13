@@ -10,13 +10,12 @@ import uy.kohesive.injekt.injectLazy
 import java.io.IOException
 
 class MyAnimeListInterceptor(
-    private val userId: Int,
     private val myanimelist: MyAnimeList,
 ) : Interceptor {
     private val json: Json by injectLazy()
 
-    private var oauth: MALOAuth? = myanimelist.loadOAuth(userId)
-    private val tokenExpired get() = myanimelist.getIfAuthExpired(userId)
+    private var oauth: MALOAuth? = myanimelist.loadOAuth()
+    private val tokenExpired get() = myanimelist.getIfAuthExpired()
 
     override fun intercept(chain: Interceptor.Chain): Response {
         if (tokenExpired) {
@@ -49,7 +48,7 @@ class MyAnimeListInterceptor(
      */
     fun setAuth(oauth: MALOAuth?) {
         this.oauth = oauth
-        myanimelist.saveOAuth(userId, oauth)
+        myanimelist.saveOAuth(oauth)
     }
 
     private fun refreshToken(chain: Interceptor.Chain): MALOAuth =
@@ -65,7 +64,7 @@ class MyAnimeListInterceptor(
                 }
 
             if (response.code == 401) {
-                myanimelist.setAuthExpired(userId)
+                myanimelist.setAuthExpired()
                 throw MALTokenExpired()
             }
 
@@ -79,7 +78,7 @@ class MyAnimeListInterceptor(
             }.getOrNull()
                 ?.also {
                     this.oauth = it
-                    myanimelist.saveOAuth(userId, it)
+                    myanimelist.saveOAuth(it)
                 }
                 ?: throw MALTokenRefreshFailed()
         }

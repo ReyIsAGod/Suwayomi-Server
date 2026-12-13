@@ -1,0 +1,214 @@
+name: tachipi-ci
+
+# Multi-platform smoke (candidate): the jar is platform-independent, but
+# boot + GraphQL behavior is probed on Windows, Linux and macOS runners.
+
+on:
+  push:
+    branches: [feat/aniyomi-anime-host, slim/tachipi-candidate]
+  pull_request:
+    branches: [feat/aniyomi-anime-host, slim/tachipi-candidate]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      # Upstream CI heap profile (Kotlin daemon OOMs at the 512 MB default).
+      - name: Copy CI gradle.properties
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.gradle" | Out-Null
+          Copy-Item .github/runner-files/ci-gradle.properties "$env:USERPROFILE\.gradle\gradle.properties"
+      - name: Build server and run anime host tests
+        shell: pwsh
+        run: .\gradlew.bat :server:test --tests "suwayomi.tachidesk.anime.AnimeHostTest" :server:shadowJar
+      - name: Upload shadow jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: Suwayomi-Server-shadow-jar
+          path: server/build/Suwayomi-Server-*.jar
+          if-no-files-found: error
+
+  # Runtime smoke (Windows): boot the shadow jar and probe the full
+  # plan.md section-2 surface: health, sources, animeSources, extensions,
+  # stores, fetchSourceManga(fetch+details+chapters), fetchChapterPages
+  # (page URLs + bytes + lastPageRead invariance), thumbnails, and the
+  # fetchSourceAnime validation-error class. Seeded Local Source fixture
+  # (TestManga) lives in server/src/test/resources/smoke-local.
+  runtime-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Copy CI gradle.properties
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.gradle" | Out-Null
+          Copy-Item .github/runner-files/ci-gradle.properties "$env:USERPROFILE\.gradle\gradle.properties"
+      - name: Build shadow jar
+        shell: pwsh
+        run: .\gradlew.bat :server:shadowJar
+      - name: Boot server and probe GraphQL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $data = Join-Path $env:RUNNER_TEMP "smoke-data"
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          New-Item -ItemType Directory -Force -Path "$data/local" | Out-Null
+          Copy-Item -Recurse server/src/test/resources/smoke-local/TestManga "$data/local/TestManga"
+          $api = "http://127.0.0.1:14567/api/graphql"
+          function Gql($body) { Invoke-RestMethod -Method Post -Uri $api -ContentType 'application/json' -Body $body -TimeoutSec 120 }
+          $jar = (Get-ChildItem server/build/Suwayomi-Server-*.jar | Select-Object -First 1).FullName
+          $log = Join-Path $data "server.log"
+          $proc = Start-Process java -PassThru -NoNewWindow `
+            -ArgumentList @(
+              "-Dsuwayomi.tachidesk.config.server.rootDir=$data",
+              "-Dsuwayomi.tachidesk.config.server.ip=127.0.0.1",
+              "-Dsuwayomi.tachidesk.config.server.port=14567",
+              "-Dsuwayomi.tachidesk.config.server.initialOpenInBrowserEnabled=false",
+              "-Dsuwayomi.tachidesk.config.server.systemTrayEnabled=false",
+              "-Dsuwayomi.tachidesk.config.server.webUIEnabled=false",
+              "-jar", "`"$jar`""
+            ) -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          try {
+            $ok = $false
+            foreach ($i in 1..36) {
+              try {
+                $r = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:14567/api/graphql `
+                  -ContentType 'application/json' -Body '{"query":"{ __typename }"}' -TimeoutSec 10
+                if ($r.data.__typename -eq 'Query') { $ok = $true; break }
+              } catch { Start-Sleep -Seconds 5 }
+            }
+            if (-not $ok) { Get-Content $log -Tail 60; throw "server did not come up" }
+            $manga = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:14567/api/graphql `
+              -ContentType 'application/json' -Body '{"query":"{ sources { nodes { id name } } }"}'
+            if (-not ($manga.data.sources.nodes.name -contains 'Local source')) { throw "Local source missing" }
+            $anime = Gql '{"query":"{ animeSources { nodes { id pkgName } } }"}'
+            if ($null -eq $anime.data.animeSources.nodes) { throw "animeSources missing" }
+            $stores = Gql '{"query":"{ extensionStores { nodes { name indexUrl } } }"}'
+            if ($null -eq $stores.data.extensionStores.nodes) { throw "extensionStores missing" }
+            $exts = Gql '{"query":"mutation { fetchExtensions(input: {}) { extensions { pkgName } } }"}'
+            if ($exts.errors) { throw "fetchExtensions failed: $($exts.errors[0].message)" }
+            $tm = $null
+            foreach ($try in 1..12) {
+              $pop = Gql '{"query":"mutation($s: LongString!, $t: FetchSourceMangaType!, $p: Int!, $q: String) { fetchSourceManga(input: { source: $s, type: $t, page: $p, query: $q }) { hasNextPage mangas { id title thumbnailUrl } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}'
+              $tm = @($pop.data.fetchSourceManga.mangas | Where-Object { $_.title -eq 'TestManga' }) | Select-Object -First 1
+              if ($tm) { break }
+              Start-Sleep -Seconds 5
+            }
+            if (-not $tm) { throw "seeded TestManga not in fetchSourceManga" }
+            $thumbUrl = if ($tm.thumbnailUrl.StartsWith('http')) { $tm.thumbnailUrl } else { "http://127.0.0.1:14567$($tm.thumbnailUrl)" }
+            $thumb = Invoke-WebRequest -Uri $thumbUrl -TimeoutSec 30 -UseBasicParsing
+            if ($thumb.StatusCode -ne 200 -or $thumb.RawContentLength -le 0) { throw "manga thumbnail bad: $($thumb.StatusCode)" }
+            $det = Gql (@{ query = "mutation(`$id: Int!) { fetchMangaAndChapters(input: { id: `$id, fetchManga: true, fetchChapters: false }) { manga { id title } } }"; variables = @{ id = [int]$tm.id } } | ConvertTo-Json -Compress -Depth 5)
+            if ($det.data.fetchMangaAndChapters.manga.title -ne 'TestManga') { throw "details title mismatch" }
+            $chs = Gql (@{ query = "mutation(`$id: Int!) { fetchMangaAndChapters(input: { id: `$id, fetchManga: false, fetchChapters: true }) { chapters { id name chapterNumber uploadDate sourceOrder lastPageRead } } }"; variables = @{ id = [int]$tm.id } } | ConvertTo-Json -Compress -Depth 5)
+            $chList = @($chs.data.fetchMangaAndChapters.chapters)
+            if ($chList.Count -lt 1) { throw "no chapters returned" }
+            $ch0 = $chList[0]
+            $before = [int]$ch0.lastPageRead
+            $pagesRes = Gql (@{ query = "mutation(`$c: Int!) { fetchChapterPages(input: { chapterId: `$c }) { pages chapter { id lastPageRead } } }"; variables = @{ c = [int]$ch0.id } } | ConvertTo-Json -Compress -Depth 5)
+            $pageUrls = @($pagesRes.data.fetchChapterPages.pages)
+            if ($pageUrls.Count -lt 1) { throw "fetchChapterPages returned no pages" }
+            foreach ($pu in $pageUrls) {
+              $abs = if ($pu.StartsWith('http')) { $pu } else { "http://127.0.0.1:14567$pu" }
+              $pb = Invoke-WebRequest -Uri $abs -TimeoutSec 30 -UseBasicParsing
+              if ($pb.StatusCode -ne 200 -or $pb.RawContentLength -le 0) { throw "page bytes bad: $abs" }
+            }
+            if ([int]$pagesRes.data.fetchChapterPages.chapter.lastPageRead -ne $before) { throw "lastPageRead changed by fetchChapterPages" }
+            $badAnime = Gql '{"query":"mutation($s: LongString!, $t: FetchSourceAnimeType!, $p: Int!, $q: String) { fetchSourceAnime(input: { source: $s, type: $t, page: $p, query: $q }) { animes { id } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}'
+            $badMsg = if ($badAnime.errors) { $badAnime.errors[0].message } else { "" }
+            # Healthy fork: execution error (source not found), NOT validation-class.
+            # This proves err_no_host discrimination (execution errors pass through).
+            if ($badMsg -notmatch 'not found') { throw "expected execution not-found error for absent anime source, got: $badMsg" }
+            Write-Host "runtime smoke OK on windows-latest (full section-2 probes)"
+          } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
+
+  # Runtime smoke (Linux/macOS): restored from 2f12289b's matrix; same
+  # section-2 probes as the Windows leg (seeded TestManga fixture).
+  runtime-smoke-unix:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Copy CI gradle.properties
+        run: |
+          mkdir -p ~/.gradle
+          cp .github/runner-files/ci-gradle.properties ~/.gradle/gradle.properties
+      - name: Build shadow jar
+        run: ./gradlew :server:shadowJar
+      - name: Boot server and probe GraphQL
+        shell: bash
+        run: |
+          set -e
+          DATA="$(mktemp -d)"
+          mkdir -p "$DATA/local"
+          cp -R server/src/test/resources/smoke-local/* "$DATA/local/"
+          JAR="$(ls server/build/Suwayomi-Server-*.jar | head -n1)"
+          java \
+            -Dsuwayomi.tachidesk.config.server.rootDir="$DATA" \
+            -Dsuwayomi.tachidesk.config.server.ip=127.0.0.1 \
+            -Dsuwayomi.tachidesk.config.server.port=14567 \
+            -Dsuwayomi.tachidesk.config.server.initialOpenInBrowserEnabled=false \
+            -Dsuwayomi.tachidesk.config.server.systemTrayEnabled=false \
+            -Dsuwayomi.tachidesk.config.server.webUIEnabled=false \
+            -jar "$JAR" > "$DATA/server.log" 2>&1 &
+          SRV=$!
+          trap 'kill $SRV || true' EXIT
+          ok=""
+          for i in $(seq 1 36); do
+            if curl -sf -X POST http://127.0.0.1:14567/api/graphql \
+                 -H 'Content-Type: application/json' \
+                 -d '{"query":"{ __typename }"}' | grep -q Query; then ok=1; break; fi
+            sleep 5
+          done
+          if [ -z "$ok" ]; then echo "server did not come up"; tail -n 60 "$DATA/server.log"; exit 1; fi
+          gql() { curl -sf -X POST http://127.0.0.1:14567/api/graphql -H 'Content-Type: application/json' --data-binary "$1"; }
+          gql '{"query":"{ sources { nodes { id name } } }"}' | grep -q "Local source"
+          gql '{"query":"{ animeSources { nodes { id pkgName } } }"}' | grep -q "nodes"
+          gql '{"query":"{ extensionStores { nodes { name indexUrl } } }"}' | grep -q "nodes"
+          gql '{"query":"mutation { fetchExtensions(input: {}) { extensions { pkgName } } }"}' | grep -q "extensions"
+          pop=""
+          for i in $(seq 1 12); do
+            pop="$(gql '{"query":"mutation($s: LongString!, $t: FetchSourceMangaType!, $p: Int!, $q: String) { fetchSourceManga(input: { source: $s, type: $t, page: $p, query: $q }) { mangas { id title thumbnailUrl } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}')"
+            echo "$pop" | grep -q "TestManga" && break
+            sleep 5
+          done
+          echo "$pop" | grep -q "TestManga" || { echo "seeded TestManga missing"; exit 1; }
+          MID="$(echo "$pop" | grep -o '"id": *[0-9]*, *"title":"TestManga"' | head -n1 | grep -o '[0-9]*')"
+          [ -n "$MID" ] || { echo "could not parse TestManga id"; exit 1; }
+          THUMB="$(echo "$pop" | sed -n 's/.*"title":"TestManga", *"thumbnailUrl": *"\([^"]*\)".*/\1/p' | head -n1)"
+          case "$THUMB" in http*) TURL="$THUMB" ;; *) TURL="http://127.0.0.1:14567$THUMB" ;; esac
+          curl -sf "$TURL" -o /dev/null || { echo "manga thumbnail failed"; exit 1; }
+          det="$(gql "$(printf '{"query":"mutation($id: Int!) { fetchMangaAndChapters(input: { id: $id, fetchManga: true, fetchChapters: false }) { manga { id title } } }","variables":{"id":%s}}' "$MID")")"
+          echo "$det" | grep -q "TestManga" || { echo "details mismatch"; exit 1; }
+          chs="$(gql "$(printf '{"query":"mutation($id: Int!) { fetchMangaAndChapters(input: { id: $id, fetchManga: false, fetchChapters: true }) { chapters { id name lastPageRead } } }","variables":{"id":%s}}' "$MID")")"
+          CID="$(echo "$chs" | grep -o '"chapters": *\[{ *"id": *[0-9]*' | head -n1 | grep -o '[0-9]*$')"
+          [ -n "$CID" ] || { echo "no chapters"; exit 1; }
+          BEFORE="$(echo "$chs" | grep -o '"lastPageRead": *[0-9]*' | head -n1 | grep -o '[0-9]*$')"
+          pages="$(gql "$(printf '{"query":"mutation($c: Int!) { fetchChapterPages(input: { chapterId: $c }) { pages chapter { id lastPageRead } } }","variables":{"c":%s}}' "$CID")")"
+          echo "$pages" | grep -q "/api/v1/manga/" || { echo "no page urls"; exit 1; }
+          AFTER="$(echo "$pages" | grep -o '"chapter": *{[^}]*"lastPageRead": *[0-9]*' | head -n1 | grep -o '[0-9]*$')"
+          [ "$BEFORE" = "$AFTER" ] || { echo "lastPageRead changed: $BEFORE -> $AFTER"; exit 1; }
+          for pu in $(echo "$pages" | grep -o '/api/v1/manga/[^"]*'); do
+            curl -sf "http://127.0.0.1:14567$pu" -o /dev/null || { echo "page bytes failed: $pu"; exit 1; }
+          done
+          bad="$(curl -s -X POST http://127.0.0.1:14567/api/graphql -H 'Content-Type: application/json' --data-binary '{"query":"mutation($s: LongString!, $t: FetchSourceAnimeType!, $p: Int!, $q: String) { fetchSourceAnime(input: { source: $s, type: $t, page: $p, query: $q }) { animes { id } } }","variables":{"s":"0","t":"POPULAR","p":1,"q":null}}')"
+          echo "$bad" | grep -Eq 'not found' || { echo "expected execution not-found error, got: $bad"; exit 1; }
+          echo "runtime smoke OK on ${{ matrix.os }} (full section-2 probes)"

@@ -2,7 +2,6 @@ package suwayomi.tachidesk.manga.impl.track.tracker.kitsu
 
 import android.annotation.StringRes
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuOAuth
-import io.github.reactivecircus.cache4k.Cache
 import kotlinx.serialization.json.Json
 import suwayomi.tachidesk.manga.impl.track.tracker.DeletableTracker
 import suwayomi.tachidesk.manga.impl.track.tracker.Tracker
@@ -10,8 +9,6 @@ import suwayomi.tachidesk.manga.impl.track.tracker.model.Track
 import suwayomi.tachidesk.manga.impl.track.tracker.model.TrackSearch
 import uy.kohesive.injekt.injectLazy
 import java.text.DecimalFormat
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Duration.Companion.hours
 
 class Kitsu(
     id: Int,
@@ -31,22 +28,9 @@ class Kitsu(
 
     private val json: Json by injectLazy()
 
-    private val interceptors = ConcurrentHashMap<Int, KitsuInterceptor>()
-    private val apis =
-        Cache
-            .Builder<Int, KitsuApi>()
-            .expireAfterAccess(1.hours)
-            .build()
+    private val interceptor by lazy { KitsuInterceptor(this) }
 
-    fun interceptor(userId: Int): KitsuInterceptor =
-        interceptors.getOrPut(userId) {
-            KitsuInterceptor(userId, this)
-        }
-
-    suspend fun api(userId: Int): KitsuApi =
-        apis.get(userId) {
-            KitsuApi(client, interceptor(userId))
-        }
+    private val api by lazy { KitsuApi(client, interceptor) }
 
     override fun getLogo(): String = "/static/tracker/kitsu.png"
 
@@ -69,31 +53,21 @@ class Kitsu(
 
     override fun getCompletionStatus(): Int = COMPLETED
 
-    override fun getScoreList(userId: Int): List<String> {
+    override fun getScoreList(): List<String> {
         val df = DecimalFormat("0.#")
         return listOf("0") + IntRange(2, 20).map { df.format(it / 2f) }
     }
 
-    override fun indexToScore(
-        userId: Int,
-        index: Int,
-    ): Double = if (index > 0) (index + 1) / 2.0 else 0.0
+    override fun indexToScore(index: Int): Double = if (index > 0) (index + 1) / 2.0 else 0.0
 
-    override fun displayScore(
-        userId: Int,
-        track: Track,
-    ): String {
+    override fun displayScore(track: Track): String {
         val df = DecimalFormat("0.#")
         return df.format(track.score)
     }
 
-    private suspend fun add(
-        userId: Int,
-        track: Track,
-    ): Track = api(userId).addLibManga(track, getUserId(userId))
+    private suspend fun add(track: Track): Track = api.addLibManga(track, getUserId())
 
     override suspend fun update(
-        userId: Int,
         track: Track,
         didReadChapter: Boolean,
     ): Track {
@@ -111,22 +85,18 @@ class Kitsu(
             }
         }
 
-        return api(userId).updateLibManga(track)
+        return api.updateLibManga(track)
     }
 
-    override suspend fun delete(
-        userId: Int,
-        track: Track,
-    ) {
-        api(userId).removeLibManga(track)
+    override suspend fun delete(track: Track) {
+        api.removeLibManga(track)
     }
 
     override suspend fun bind(
-        userId: Int,
         track: Track,
         hasReadChapters: Boolean,
     ): Track {
-        val remoteTrack = api(userId).findLibManga(track, getUserId(userId))
+        val remoteTrack = api.findLibManga(track, getUserId())
         return if (remoteTrack != null) {
             track.copyPersonalFrom(remoteTrack, copyRemotePrivate = false)
             track.remote_id = remoteTrack.remote_id
@@ -136,59 +106,49 @@ class Kitsu(
                 track.status = if (hasReadChapters) READING else track.status
             }
 
-            update(userId, track)
+            update(track)
         } else {
             track.status = if (hasReadChapters) READING else PLAN_TO_READ
             track.score = 0.0
-            add(userId, track)
+            add(track)
         }
     }
 
-    override suspend fun search(
-        userId: Int,
-        query: String,
-    ): List<TrackSearch> = api(userId).search(query)
+    override suspend fun search(query: String): List<TrackSearch> = api.search(query)
 
-    override suspend fun refresh(
-        userId: Int,
-        track: Track,
-    ): Track {
-        val remoteTrack = api(userId).getLibManga(track)
+    override suspend fun refresh(track: Track): Track {
+        val remoteTrack = api.getLibManga(track)
         track.copyPersonalFrom(remoteTrack)
         track.total_chapters = remoteTrack.total_chapters
         return track
     }
 
     override suspend fun loginImpl(
-        userId: Int,
         username: String,
         password: String,
     ) {
-        val token = api(userId).login(username, password)
-        interceptor(userId).newAuth(token)
-        val kitsuUserId = api(userId).getCurrentUser()
-        saveCredentials(userId, username, kitsuUserId)
+        val token = api.login(username, password)
+        interceptor.newAuth(token)
+        val userId = api.getCurrentUser()
+        saveCredentials(username, userId)
     }
 
-    override suspend fun logout(userId: Int) {
-        super.logout(userId)
-        interceptor(userId).newAuth(null)
+    override fun logout() {
+        super.logout()
+        interceptor.newAuth(null)
     }
 
-    private fun getUserId(userId: Int): String = getPassword(userId)
+    private fun getUserId(): String = getPassword()
 
     // TODO: this seems to be called saveOAuth in other trackers
-    fun saveToken(
-        userId: Int,
-        oauth: KitsuOAuth?,
-    ) {
-        trackPreferences.setTrackToken(userId, this, json.encodeToString(oauth))
+    fun saveToken(oauth: KitsuOAuth?) {
+        trackPreferences.setTrackToken(this, json.encodeToString(oauth))
     }
 
     // TODO: this seems to be called loadOAuth in other trackers
-    fun restoreToken(userId: Int): KitsuOAuth? =
+    fun restoreToken(): KitsuOAuth? =
         try {
-            json.decodeFromString<KitsuOAuth>(trackPreferences.getTrackToken(userId, this)!!)
+            json.decodeFromString<KitsuOAuth>(trackPreferences.getTrackToken(this)!!)
         } catch (e: Exception) {
             null
         }

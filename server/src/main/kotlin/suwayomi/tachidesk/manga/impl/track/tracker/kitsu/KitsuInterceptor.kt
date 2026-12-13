@@ -9,7 +9,6 @@ import suwayomi.tachidesk.server.generated.BuildConfig
 import uy.kohesive.injekt.injectLazy
 
 class KitsuInterceptor(
-    private val userId: Int,
     private val kitsu: Kitsu,
 ) : Interceptor {
     private val json: Json by injectLazy()
@@ -17,7 +16,7 @@ class KitsuInterceptor(
     /**
      * OAuth object used for authenticated requests.
      */
-    private var oauth: KitsuOAuth? = kitsu.restoreToken(userId)
+    private var oauth: KitsuOAuth? = kitsu.restoreToken()
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
@@ -51,6 +50,6 @@ class KitsuInterceptor(
 
     fun newAuth(oauth: KitsuOAuth?) {
         this.oauth = oauth
-        kitsu.saveToken(userId, oauth)
+        kitsu.saveToken(oauth)
     }
 }

@@ -9,7 +9,6 @@ import suwayomi.tachidesk.server.generated.BuildConfig
 import java.io.IOException
 
 class AnilistInterceptor(
-    val userId: Int,
     val anilist: Anilist,
 ) : Interceptor {
     /**
@@ -24,18 +23,18 @@ class AnilistInterceptor(
         }
 
     init {
-        oauth = anilist.loadOAuth(userId)
+        oauth = anilist.loadOAuth()
     }
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        if (anilist.getIfAuthExpired(userId)) {
+        if (anilist.getIfAuthExpired()) {
             throw TokenExpired()
         }
         val originalRequest = chain.request()
 
         // Refresh access token if null or expired.
         if (oauth?.isExpired() == true) {
-            anilist.setAuthExpired(userId)
+            anilist.setAuthExpired()
             throw TokenExpired()
         }
 
@@ -61,6 +60,6 @@ class AnilistInterceptor(
      */
     fun setAuth(oauth: ALOAuth?) {
         this.oauth = oauth
-        anilist.saveOAuth(userId, oauth)
+        anilist.saveOAuth(oauth)
     }
 }

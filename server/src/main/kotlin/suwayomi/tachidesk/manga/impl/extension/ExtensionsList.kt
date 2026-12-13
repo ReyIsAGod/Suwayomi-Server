@@ -91,7 +91,17 @@ object ExtensionsList {
 
     private val updateExtensionDatabaseMutex = Mutex()
 
-    private suspend fun updateExtensionDatabase(foundExtensions: List<ExtensionInfo>) {
+    private suspend fun updateExtensionDatabase(foundExtensionsAll: List<ExtensionInfo>) {
+        // F4: `.animeextension.` packages from (mirrored) stores belong to the
+        // anime registry, never the manga ExtensionTable. Sync them there and
+        // run the original manga sync below on the remainder only.
+        val (animeExtensions, foundExtensions) =
+            foundExtensionsAll.partition {
+                suwayomi.tachidesk.anime.impl.extension.AnimeExtension.isAnimeExtensionPackage(it.pkgName)
+            }
+        if (animeExtensions.isNotEmpty()) {
+            suwayomi.tachidesk.anime.impl.extension.AnimeExtensionSync.syncFromStore(animeExtensions)
+        }
         updateExtensionDatabaseMutex.withLock {
             transaction {
                 val uniqueExtensions =

@@ -63,7 +63,8 @@ object DBManager {
                     }
                 }
 
-                maximumPoolSize = serverConfig.hikariMaxPoolSize.value
+                // Optimized for Raspberry Pi / Low memory environments
+                maximumPoolSize = 6 // Moderate pool for better concurrency
                 minimumIdle = 2 // Keep 2 idle connections for responsiveness
                 connectionTimeout = 45.seconds.inWholeMilliseconds // more tolerance for slow devices
                 idleTimeout = 5.minutes.inWholeMilliseconds // close idle connections faster
@@ -90,13 +91,12 @@ object DBManager {
 
         val dbConfig =
             DatabaseConfig {
-                warnLongQueriesDuration = 500
                 useNestedTransactions = true
                 @OptIn(ExperimentalKeywordApi::class)
                 preserveKeywordCasing = false
                 defaultSchema =
                     when (serverConfig.databaseType.value) {
-                        DatabaseType.POSTGRESQL -> Schema(serverConfig.databaseSchema.value)
+                        DatabaseType.POSTGRESQL -> Schema("suwayomi")
                         DatabaseType.H2 -> null
                     }
             }
@@ -179,7 +179,7 @@ fun databaseUp(givenDb: Database? = null) {
             transaction {
                 val schema =
                     Schema(
-                        serverConfig.databaseSchema.value,
+                        "suwayomi",
                         serverConfig.databaseUsername.value.takeIf { it.isNotBlank() },
                     )
                 SchemaUtils.createSchema(schema)

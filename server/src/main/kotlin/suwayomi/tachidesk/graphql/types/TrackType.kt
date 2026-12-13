@@ -8,8 +8,6 @@ import suwayomi.tachidesk.graphql.server.primitives.Edge
 import suwayomi.tachidesk.graphql.server.primitives.Node
 import suwayomi.tachidesk.graphql.server.primitives.NodeList
 import suwayomi.tachidesk.graphql.server.primitives.PageInfo
-import suwayomi.tachidesk.graphql.server.primitives.getNodeListFromDataLoaders
-import suwayomi.tachidesk.graphql.types.TrackRecordNodeList.Companion.toNodeList
 import suwayomi.tachidesk.manga.impl.track.Track
 import suwayomi.tachidesk.manga.impl.track.tracker.DeletableTracker
 import suwayomi.tachidesk.manga.impl.track.tracker.Tracker
@@ -27,8 +25,8 @@ class TrackerType(
     val supportsReadingDates: Boolean,
     val supportsPrivateTracking: Boolean,
 ) : Node {
-    constructor(tracker: Tracker, userId: Int) : this(
-        tracker.isLoggedIn(userId),
+    constructor(tracker: Tracker) : this(
+        tracker.isLoggedIn,
         tracker,
     )
 
@@ -54,13 +52,7 @@ class TrackerType(
         dataFetchingEnvironment.getValueFromDataLoader<Int, List<String>>("TrackerScoresDataLoader", id)
 
     fun trackRecords(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<TrackRecordNodeList> =
-        dataFetchingEnvironment.getNodeListFromDataLoaders(
-            "TrackRecordsForTrackerIdDataLoader",
-            "TrackRecordCountForTrackerIdDataLoader",
-            id,
-        ) {
-            emptyList<TrackRecordType>().toNodeList().copy(totalCount = it)
-        }
+        dataFetchingEnvironment.getValueFromDataLoader<Int, TrackRecordNodeList>("TrackRecordsForTrackerIdDataLoader", id)
 
     fun isTokenExpired(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<Boolean> =
         dataFetchingEnvironment.getValueFromDataLoader<Int, Boolean>("TrackerTokenExpiredDataLoader", id)

@@ -2,7 +2,6 @@ package suwayomi.tachidesk.manga.impl.track.tracker.myanimelist
 
 import android.annotation.StringRes
 import io.github.oshai.kotlinlogging.KotlinLogging
-import io.github.reactivecircus.cache4k.Cache
 import kotlinx.serialization.json.Json
 import suwayomi.tachidesk.manga.impl.track.tracker.DeletableTracker
 import suwayomi.tachidesk.manga.impl.track.tracker.Tracker
@@ -12,8 +11,6 @@ import suwayomi.tachidesk.manga.impl.track.tracker.model.TrackSearch
 import suwayomi.tachidesk.manga.impl.track.tracker.myanimelist.dto.MALOAuth
 import uy.kohesive.injekt.injectLazy
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Duration.Companion.hours
 
 class MyAnimeList(
     id: Int,
@@ -33,22 +30,8 @@ class MyAnimeList(
 
     private val json: Json by injectLazy()
 
-    private val interceptors = ConcurrentHashMap<Int, MyAnimeListInterceptor>()
-    private val apis =
-        Cache
-            .Builder<Int, MyAnimeListApi>()
-            .expireAfterAccess(1.hours)
-            .build()
-
-    fun interceptor(userId: Int): MyAnimeListInterceptor =
-        interceptors.getOrPut(userId) {
-            MyAnimeListInterceptor(userId, this)
-        }
-
-    suspend fun api(userId: Int): MyAnimeListApi =
-        apis.get(userId) {
-            MyAnimeListApi(client, interceptor(userId))
-        }
+    private val interceptor by lazy { MyAnimeListInterceptor(this) }
+    private val api by lazy { MyAnimeListApi(client, interceptor) }
 
     override val supportsReadingDates: Boolean = true
 
@@ -76,20 +59,13 @@ class MyAnimeList(
 
     override fun getCompletionStatus(): Int = COMPLETED
 
-    override fun getScoreList(userId: Int): List<String> = IntRange(0, 10).map(Int::toString)
+    override fun getScoreList(): List<String> = IntRange(0, 10).map(Int::toString)
 
-    override fun displayScore(
-        userId: Int,
-        track: Track,
-    ): String = track.score.toInt().toString()
+    override fun displayScore(track: Track): String = track.score.toInt().toString()
 
-    private suspend fun add(
-        userId: Int,
-        track: Track,
-    ): Track = api(userId).updateItem(track)
+    private suspend fun add(track: Track): Track = api.updateItem(track)
 
     override suspend fun update(
-        userId: Int,
         track: Track,
         didReadChapter: Boolean,
     ): Track {
@@ -107,22 +83,18 @@ class MyAnimeList(
             }
         }
 
-        return api(userId).updateItem(track)
+        return api.updateItem(track)
     }
 
-    override suspend fun delete(
-        userId: Int,
-        track: Track,
-    ) {
-        api(userId).deleteItem(track)
+    override suspend fun delete(track: Track) {
+        api.deleteItem(track)
     }
 
     override suspend fun bind(
-        userId: Int,
         track: Track,
         hasReadChapters: Boolean,
     ): Track {
-        val remoteTrack = api(userId).findListItem(track)
+        val remoteTrack = api.findListItem(track)
         return if (remoteTrack != null) {
             track.copyPersonalFrom(remoteTrack)
             track.remote_id = remoteTrack.remote_id
@@ -132,83 +104,65 @@ class MyAnimeList(
                 track.status = if (!isRereading && hasReadChapters) READING else track.status
             }
 
-            update(userId, track)
+            update(track)
         } else {
             // Set default fields if it's not found in the list
             track.status = if (hasReadChapters) READING else PLAN_TO_READ
             track.score = 0.0
-            add(userId, track)
+            add(track)
         }
     }
 
-    override suspend fun search(
-        userId: Int,
-        query: String,
-    ): List<TrackSearch> {
+    override suspend fun search(query: String): List<TrackSearch> {
         if (query.startsWith(SEARCH_ID_PREFIX)) {
             query.substringAfter(SEARCH_ID_PREFIX).toIntOrNull()?.let { id ->
-                return listOf(api(userId).getMangaDetails(id))
+                return listOf(api.getMangaDetails(id))
             }
         }
 
         if (query.startsWith(SEARCH_LIST_PREFIX)) {
             query.substringAfter(SEARCH_LIST_PREFIX).let { title ->
-                return api(userId).findListItems(title)
+                return api.findListItems(title)
             }
         }
 
-        return api(userId).search(query)
+        return api.search(query)
     }
 
-    override suspend fun refresh(
-        userId: Int,
-        track: Track,
-    ): Track =
-        api(userId).findListItem(track)
-            ?: add(userId, track)
+    override suspend fun refresh(track: Track): Track = api.findListItem(track) ?: add(track)
 
     override fun authUrl(): String = MyAnimeListApi.authUrl().toString()
 
-    override suspend fun authCallback(
-        userId: Int,
-        url: String,
-    ) {
+    override suspend fun authCallback(url: String) {
         val code = url.extractToken("code") ?: throw IOException("cannot find token")
-        login(userId, code)
+        login(code)
     }
 
     override suspend fun loginImpl(
-        userId: Int,
         username: String,
         password: String,
-    ) = login(userId, password)
+    ) = login(password)
 
-    suspend fun login(
-        userId: Int,
-        authCode: String,
-    ) {
-        val oauth = api(userId).getAccessToken(authCode)
-        interceptor(userId).setAuth(oauth)
-        val username = api(userId).getCurrentUser()
-        saveCredentials(userId, username, oauth.accessToken)
+    suspend fun login(authCode: String) {
+        val oauth = api.getAccessToken(authCode)
+        interceptor.setAuth(oauth)
+        val username = api.getCurrentUser()
+        saveCredentials(username, oauth.accessToken)
     }
 
-    override suspend fun logout(userId: Int) {
-        super.logout(userId)
-        trackPreferences.setTrackToken(userId, this, null)
-        interceptor(userId).setAuth(null)
+    override fun logout() {
+        super.logout()
+        trackPreferences.setTrackToken(this, null)
+        interceptor.setAuth(null)
     }
 
-    fun saveOAuth(
-        userId: Int,
-        oAuth: MALOAuth?,
-    ) {
-        trackPreferences.setTrackToken(userId, this, json.encodeToString(oAuth))
+    fun saveOAuth(oAuth: MALOAuth?) {
+        trackPreferences.setTrackToken(this, json.encodeToString(oAuth))
     }
 
-    fun loadOAuth(userId: Int): MALOAuth? =
+    fun loadOAuth(): MALOAuth? =
         try {
-            json.decodeFromString<MALOAuth>(trackPreferences.getTrackToken(userId, this)!!)
+            json.decodeFromString<MALOAuth>(trackPreferences.getTrackToken(this)!!)
         } catch (e: Exception) {
             logger.error(e) { "loadOAuth err" }
             null

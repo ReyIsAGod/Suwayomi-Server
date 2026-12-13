@@ -32,11 +32,8 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
-import org.jetbrains.exposed.v1.core.isNull
-import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
 import org.jetbrains.exposed.v1.jdbc.batchInsert
-import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.statements.toExecutable
 import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
@@ -44,7 +41,6 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.manga.impl.download.fileProvider.impl.MissingThumbnailException
 import suwayomi.tachidesk.manga.impl.util.network.await
-import suwayomi.tachidesk.manga.impl.util.network.isHostUnreachable
 import suwayomi.tachidesk.manga.impl.util.source.GetSource.getSourceOrNull
 import suwayomi.tachidesk.manga.impl.util.source.GetSource.getSourceOrStub
 import suwayomi.tachidesk.manga.impl.util.source.StubSource
@@ -56,11 +52,8 @@ import suwayomi.tachidesk.manga.model.dataclass.ChapterDataClass
 import suwayomi.tachidesk.manga.model.dataclass.IncludeOrExclude
 import suwayomi.tachidesk.manga.model.dataclass.MangaDataClass
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaMetaTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.MangaUserTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.manga.model.table.toDataClass
 import suwayomi.tachidesk.server.ApplicationDirs
 import uy.kohesive.injekt.injectLazy
@@ -226,6 +219,7 @@ object Manga {
                 if (!sManga.thumbnail_url.isNullOrEmpty()) {
                     it[MangaTable.thumbnail_url] = sManga.thumbnail_url
                     it[MangaTable.thumbnailUrlLastFetched] = Instant.now().epochSecond
+                    clearThumbnail(mangaId)
                 }
 
                 it[MangaTable.realUrl] =
@@ -257,7 +251,6 @@ object Manga {
     }
 
     suspend fun getMangaFull(
-        userId: Int,
         mangaId: Int,
         onlineFetch: Boolean = false,
     ): MangaDataClass {
@@ -266,16 +259,14 @@ object Manga {
         return transaction {
             val unreadCount =
                 ChapterTable
-                    .getWithUserData(userId)
                     .selectAll()
-                    .where { (ChapterTable.manga eq mangaId) and (ChapterUserTable.isRead eq false or (ChapterUserTable.isRead.isNull())) }
+                    .where { (ChapterTable.manga eq mangaId) and (ChapterTable.isRead eq false) }
                     .count()
 
             val downloadCount =
                 ChapterTable
-                    .getWithUserData(userId)
                     .selectAll()
-                    .where { (ChapterTable.manga eq mangaId) and (ChapterUserTable.isDownloaded eq true) }
+                    .where { (ChapterTable.manga eq mangaId) and (ChapterTable.isDownloaded eq true) }
                     .count()
 
             val chapterCount =
@@ -286,11 +277,10 @@ object Manga {
 
             val lastChapterRead =
                 ChapterTable
-                    .getWithUserData(userId)
                     .selectAll()
                     .where { (ChapterTable.manga eq mangaId) }
                     .orderBy(ChapterTable.sourceOrder to SortOrder.DESC)
-                    .firstOrNull { it.getOrNull(ChapterUserTable.isRead) == true }
+                    .firstOrNull { it[ChapterTable.isRead] }
 
             mangaDaaClass.copy(
                 unreadCount = unreadCount,
@@ -301,30 +291,23 @@ object Manga {
         }
     }
 
-    fun getMangaMetaMap(
-        userId: Int,
-        mangaId: Int,
-    ): Map<String, String> =
+    fun getMangaMetaMap(mangaId: Int): Map<String, String> =
         transaction {
             MangaMetaTable
                 .selectAll()
-                .where { MangaMetaTable.user eq userId and (MangaMetaTable.ref eq mangaId) }
+                .where { MangaMetaTable.ref eq mangaId }
                 .associate { it[MangaMetaTable.key] to it[MangaMetaTable.value] }
         }
 
     fun modifyMangaMeta(
-        userId: Int,
         mangaId: Int,
         key: String,
         value: String,
     ) {
-        modifyMangasMetas(userId, mapOf(mangaId to mapOf(key to value)))
+        modifyMangasMetas(mapOf(mangaId to mapOf(key to value)))
     }
 
-    fun modifyMangasMetas(
-        userId: Int,
-        metaByMangaId: Map<Int, Map<String, String>>,
-    ) {
+    fun modifyMangasMetas(metaByMangaId: Map<Int, Map<String, String>>) {
         transaction {
             val mangaIds = metaByMangaId.keys
             val metaKeys = metaByMangaId.flatMap { it.value.keys }
@@ -332,10 +315,8 @@ object Manga {
             val dbMetaByMangaId =
                 MangaMetaTable
                     .selectAll()
-                    .where {
-                        (MangaMetaTable.ref inList mangaIds) and (MangaMetaTable.key inList metaKeys) and
-                            (MangaMetaTable.user eq userId)
-                    }.groupBy { it[MangaMetaTable.ref].value }
+                    .where { (MangaMetaTable.ref inList mangaIds) and (MangaMetaTable.key inList metaKeys) }
+                    .groupBy { it[MangaMetaTable.ref].value }
 
             val existingMetaByMetaId =
                 mangaIds.flatMap { mangaId ->
@@ -375,7 +356,6 @@ object Manga {
                     this[MangaMetaTable.ref] = EntityID(mangaId, MangaTable)
                     this[MangaMetaTable.key] = entry.key
                     this[MangaMetaTable.value] = entry.value
-                    this[MangaMetaTable.user] = userId
                 }
             }
         }
@@ -428,51 +408,10 @@ object Manga {
             }
 
             fetchHttpSourceMangaThumbnail(source, mangaEntry, refreshUrl = true)
-        } catch (e: IOException) {
-            // The source may have moved its images to another CDN
-            if (refreshUrl || !e.isHostUnreachable()) {
-                throw e
-            }
-
-            fetchHttpSourceMangaThumbnail(source, mangaEntry, refreshUrl = true)
         }
     }
 
-    private suspend fun fetchSourceThumbnailResponse(
-        source: Source,
-        mangaEntry: ResultRow,
-    ): Response =
-        when (source) {
-            is HttpSource -> {
-                fetchHttpSourceMangaThumbnail(source, mangaEntry)
-            }
-
-            is StubSource -> {
-                val thumbnailUrl =
-                    mangaEntry[MangaTable.thumbnail_url]
-                        ?: throw NullPointerException("No thumbnail found")
-                network.client
-                    .newCall(
-                        GET(thumbnailUrl, cache = CacheControl.FORCE_NETWORK),
-                    ).await()
-            }
-
-            else -> {
-                throw IllegalArgumentException("Unknown source")
-            }
-        }
-
-    suspend fun fetchMangaThumbnailResponse(mangaId: Int): Response {
-        val mangaEntry = transaction { MangaTable.selectAll().where { MangaTable.id eq mangaId }.first() }
-        val source = getSourceOrStub(mangaEntry[MangaTable.sourceReference])
-
-        return fetchSourceThumbnailResponse(source, mangaEntry)
-    }
-
-    suspend fun fetchMangaThumbnail(
-        mangaId: Int,
-        staleBefore: Long = 0,
-    ): Pair<InputStream, String> {
+    suspend fun fetchMangaThumbnail(mangaId: Int): Pair<InputStream, String> {
         val cacheSaveDir = applicationDirs.tempThumbnailCacheRoot
         val fileName = mangaId.toString()
 
@@ -480,6 +419,12 @@ object Manga {
         val sourceId = mangaEntry[MangaTable.sourceReference]
 
         return when (val source = getSourceOrStub(sourceId)) {
+            is HttpSource -> {
+                getImageResponse(cacheSaveDir, fileName) {
+                    fetchHttpSourceMangaThumbnail(source, mangaEntry)
+                }
+            }
+
             is LocalSource -> {
                 val imageFile =
                     mangaEntry[MangaTable.thumbnail_url]?.let {
@@ -496,35 +441,28 @@ object Manga {
                 imageFile.inputStream() to contentType
             }
 
-            else -> {
-                getImageResponse(cacheSaveDir, fileName, staleBefore) {
-                    fetchSourceThumbnailResponse(source, mangaEntry)
+            is StubSource -> {
+                getImageResponse(cacheSaveDir, fileName) {
+                    val thumbnailUrl =
+                        mangaEntry[MangaTable.thumbnail_url]
+                            ?: throw NullPointerException("No thumbnail found")
+                    network.client
+                        .newCall(
+                            GET(thumbnailUrl, cache = CacheControl.FORCE_NETWORK),
+                        ).await()
                 }
+            }
+
+            else -> {
+                throw IllegalArgumentException("Unknown source")
             }
         }
     }
 
     suspend fun getMangaThumbnail(mangaId: Int): Pair<InputStream, String> {
-        val mangaInLibrary =
-            transaction {
-                MangaUserTable
-                    .selectAll()
-                    .where {
-                        MangaUserTable.manga eq mangaId and (MangaUserTable.inLibrary eq true)
-                    }.any()
-            }
-        val mangaEntry =
-            transaction {
-                MangaTable
-                    .select(MangaTable.sourceReference, MangaTable.thumbnailUrlLastFetched)
-                    .where { MangaTable.id eq mangaId }
-                    .firstOrNull()
-            }
-        val mangaSource = mangaEntry?.get(MangaTable.sourceReference)
-        val staleBefore = (mangaEntry?.get(MangaTable.thumbnailUrlLastFetched) ?: 0L) * 1000
+        val mangaEntry = transaction { MangaTable.selectAll().where { MangaTable.id eq mangaId }.first() }
 
-        if (mangaInLibrary && mangaSource != LocalSource.ID) {
-            ThumbnailDownloadHelper.refreshIfStale(mangaId, staleBefore)
+        if (mangaEntry[MangaTable.inLibrary] && mangaEntry[MangaTable.sourceReference] != LocalSource.ID) {
             return try {
                 ThumbnailDownloadHelper.getImage(mangaId)
             } catch (_: MissingThumbnailException) {
@@ -533,7 +471,7 @@ object Manga {
             }
         }
 
-        return fetchMangaThumbnail(mangaId, staleBefore)
+        return fetchMangaThumbnail(mangaId)
     }
 
     fun clearThumbnail(mangaId: Int) {
@@ -545,41 +483,33 @@ object Manga {
 
     fun getLatestChapter(mangaId: Int): ChapterDataClass? =
         transaction {
-            ChapterTable
-                .selectAll()
-                .where { ChapterTable.manga eq mangaId }
-                .maxByOrNull { it[ChapterTable.sourceOrder] }
+            ChapterTable.selectAll().where { ChapterTable.manga eq mangaId }.maxByOrNull { it[ChapterTable.sourceOrder] }
         }?.let { ChapterTable.toDataClass(it) }
 
-    fun getUnreadChapters(
-        userId: Int,
-        mangaId: Int,
-    ): List<ChapterDataClass> =
+    fun getUnreadChapters(mangaId: Int): List<ChapterDataClass> =
         transaction {
             ChapterTable
-                .getWithUserData(userId)
                 .selectAll()
-                .where { (ChapterTable.manga eq mangaId) and (ChapterUserTable.isRead eq false or (ChapterUserTable.isRead.isNull())) }
+                .where { (ChapterTable.manga eq mangaId) and (ChapterTable.isRead eq false) }
                 .orderBy(ChapterTable.sourceOrder to SortOrder.DESC)
                 .map { ChapterTable.toDataClass(it) }
         }
 
     fun isInIncludedDownloadCategory(
-        userId: Int,
         logContext: KLogger = logger,
         mangaId: Int,
     ): Boolean {
         val log = KotlinLogging.logger("${logContext.name}::isInExcludedDownloadCategory($mangaId)")
 
         // Verify the manga is configured to be downloaded based on it's categories.
-        var mangaCategories = CategoryManga.getMangaCategories(userId, mangaId).toSet()
+        var mangaCategories = CategoryManga.getMangaCategories(mangaId).toSet()
         // if the manga has no categories, then it's implicitly in the default category
         if (mangaCategories.isEmpty()) {
-            val defaultCategory = Category.getDefaultCategory(userId) ?: return false
+            val defaultCategory = Category.getCategoryById(Category.DEFAULT_CATEGORY_ID)!!
             mangaCategories = setOf(defaultCategory)
         }
 
-        val downloadCategoriesMap = Category.getCategoryList(userId).groupBy { it.includeInDownload }
+        val downloadCategoriesMap = Category.getCategoryList().groupBy { it.includeInDownload }
         val unsetCategories = downloadCategoriesMap[IncludeOrExclude.UNSET].orEmpty()
         // We only download if it's in the include list, and not in the exclude list.
         // Use the unset categories as the included categories if the included categories is

@@ -7,9 +7,6 @@ package suwayomi.tachidesk.server
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import eu.kanade.tachiyomi.network.HttpException
-import gg.jte.ContentType
-import gg.jte.TemplateEngine
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.javalin.Javalin
 import io.javalin.apibuilder.ApiBuilder.after
@@ -22,9 +19,7 @@ import io.javalin.http.NotFoundResponse
 import io.javalin.http.RedirectResponse
 import io.javalin.http.UnauthorizedResponse
 import io.javalin.json.JavalinJackson3
-import io.javalin.rendering.template.JavalinJte
 import io.javalin.websocket.WsContext
-import jakarta.servlet.ServletException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,7 +27,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.future.future
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.eclipse.jetty.ee10.servlet.SessionHandler
 import org.eclipse.jetty.http.HttpCookie
@@ -43,8 +37,6 @@ import suwayomi.tachidesk.graphql.types.AuthMode
 import suwayomi.tachidesk.i18n.LocalizationHelper
 import suwayomi.tachidesk.i18n.MR
 import suwayomi.tachidesk.manga.MangaAPI
-import suwayomi.tachidesk.manga.impl.util.network.isHostUnreachable
-import suwayomi.tachidesk.opds.OpdsAPI
 import suwayomi.tachidesk.server.user.ForbiddenException
 import suwayomi.tachidesk.server.user.UnauthorizedException
 import suwayomi.tachidesk.server.user.UserType
@@ -52,7 +44,6 @@ import suwayomi.tachidesk.server.user.getUserFromContext
 import suwayomi.tachidesk.server.user.getUserFromWsContext
 import suwayomi.tachidesk.server.util.Browser
 import suwayomi.tachidesk.server.util.ServerSubpath
-import suwayomi.tachidesk.server.util.WebInterfaceManager
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -64,7 +55,6 @@ import java.util.concurrent.CompletableFuture
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
-import org.eclipse.jetty.http.HttpException as JettyHttpException
 
 object JavalinSetup {
     private val logger = KotlinLogging.logger {}
@@ -76,12 +66,7 @@ object JavalinSetup {
     fun javalinSetup() {
         val app =
             Javalin.start { config ->
-                val templateEngine = TemplateEngine.createPrecompiled(ContentType.Html)
-                config.fileRenderer(JavalinJte(templateEngine))
-
                 config.jsonMapper(JavalinJackson3())
-
-                WebInterfaceManager.setup(config)
 
                 // config.registerPlugin(OpenApiPlugin(getOpenApiOptions()))
 
@@ -140,7 +125,6 @@ object JavalinSetup {
                             MangaAPI.defineEndpoints()
                         }
 
-                        OpdsAPI.defineEndpoints()
                         GraphQL.defineEndpoints()
 
                         after { ctx ->
@@ -177,14 +161,6 @@ object JavalinSetup {
                                 }
                         }.trimEnd()
                     }
-                    if (serverConfig.initialOpenInBrowserEnabled.value) {
-                        scope.launch {
-                            withTimeoutOrNull(10.seconds) {
-                                WebInterfaceManager.isSetupComplete.first { it }
-                            }
-                            Browser.openInBrowser()
-                        }
-                    }
                 }
             }
 
@@ -198,66 +174,6 @@ object JavalinSetup {
 
     fun RoutesConfig.defineCore() {
         val loginPath = ServerSubpath.maybeAddAsPrefix("/login.html")
-
-        get(loginPath) { ctx ->
-            val randomToken = UUID.randomUUID().toString()
-            ctx.sessionAttribute("form-csrf-token", randomToken)
-            val locale: Locale = LocalizationHelper.ctxToLocale(ctx)
-            ctx.header("content-type", "text/html")
-            val httpCacheSeconds = 1.days.inWholeSeconds
-            ctx.header("cache-control", "max-age=$httpCacheSeconds")
-            ctx.render(
-                "Login.jte",
-                mapOf(
-                    "locale" to locale,
-                    "error" to "",
-                    "csrf_token" to randomToken,
-                ),
-            )
-        }
-
-        post(loginPath) { ctx ->
-            val locale: Locale = LocalizationHelper.ctxToLocale(ctx)
-            val sessionToken = ctx.sessionAttribute<String>("form-csrf-token")
-            val username = ctx.formParam("user")
-            val password = ctx.formParam("pass")
-            val isValid =
-                username == serverConfig.authUsername.value &&
-                    password == serverConfig.authPassword.value
-
-            val error =
-                if (sessionToken == null || ctx.formParam("csrf-token") != sessionToken) {
-                    MR.strings.login_csrf_expired.localized(locale)
-                } else if (!isValid) {
-                    MR.strings.login_failed.localized(locale)
-                } else {
-                    ctx.req().changeSessionId()
-                    val redirect = ctx.queryParam("redirect") ?: ServerSubpath.maybeAddAsPrefix("/")
-                    val uri = URI(redirect)
-                    if (uri.host != null || uri.scheme != null) {
-                        throw IllegalArgumentException("Given redirect is not relative, refusing")
-                    }
-                    // NOTE: We currently have no session handler attached.
-                    // Thus, all sessions are stored in memory and not persisted.
-                    // Furthermore, default session timeout appears to be 30m
-                    ctx.header("Location", redirect)
-                    ctx.sessionAttribute("logged-in", username)
-                    throw RedirectResponse(HttpStatus.SEE_OTHER)
-                }
-
-            ctx.req().session.invalidate()
-            val randomToken = UUID.randomUUID().toString()
-            ctx.sessionAttribute("form-csrf-token", randomToken)
-            ctx.header("content-type", "text/html")
-            ctx.render(
-                "Login.jte",
-                mapOf(
-                    "locale" to locale,
-                    "error" to error,
-                    "csrf_token" to randomToken,
-                ),
-            )
-        }
 
         beforeMatched { ctx ->
             val isWebManifest =
@@ -312,7 +228,7 @@ object JavalinSetup {
                 )
             }
 
-            ctx.setAttribute(Attribute.TachideskUser, runBlocking { getUserFromContext(ctx) })
+            ctx.setAttribute(Attribute.TachideskUser, getUserFromContext(ctx))
             ctx.setAttribute(Attribute.TachideskBasic, credentialsValid())
         }
 
@@ -334,14 +250,10 @@ object JavalinSetup {
 
         wsBefore {
             it.onConnect { ctx ->
-                ctx.setAttribute(Attribute.TachideskUser, runBlocking { getUserFromWsContext(ctx) })
+                ctx.setAttribute(Attribute.TachideskUser, getUserFromWsContext(ctx))
             }
         }
 
-        defineExceptionHandlers()
-    }
-
-    fun RoutesConfig.defineExceptionHandlers() {
         exception(NullPointerException::class.java) { e, ctx ->
             logger.error(e) { "NullPointerException while handling the request" }
             ctx.status(404)
@@ -351,22 +263,9 @@ object JavalinSetup {
             ctx.status(404)
         }
         exception(IOException::class.java) { e, ctx ->
-            if (e.isHostUnreachable()) {
-                // A source host being down isn't a server fault
-                logger.warn { "Source host unreachable while handling ${ctx.path()}: ${e.message}" }
-                ctx.sourceFailed(e.message)
-                return@exception
-            }
-
             logger.error(e) { "IOException while handling the request" }
             ctx.status(500)
             ctx.result(e.message ?: "Internal Server Error")
-        }
-
-        exception(HttpException::class.java) { e, ctx ->
-            // A source error isn't a server fault, and its stack trace only shows obfuscated extension code
-            logger.warn { "Source answered HTTP ${e.code} while handling ${ctx.path()}" }
-            ctx.sourceFailed(e.message)
         }
 
         exception(IllegalArgumentException::class.java) { e, ctx ->
@@ -385,17 +284,6 @@ object JavalinSetup {
             logger.error(e) { "ForbiddenException while handling the request" }
             ctx.status(HttpStatus.FORBIDDEN)
             ctx.result(e.message ?: "Forbidden")
-        }
-
-        exception(ServletException::class.java) { e, ctx ->
-            logger.error(e) { "Jakarta Exception while handling the request" }
-            val rootCause = e.rootCause
-            if (rootCause is JettyHttpException) {
-                ctx.status(rootCause.code)
-                ctx.result(rootCause.reason ?: "Forbidden")
-            } else {
-                ctx.status(500)
-            }
         }
     }
 
@@ -421,12 +309,6 @@ object JavalinSetup {
         data object TachideskUser : Attribute<UserType>("user")
 
         data object TachideskBasic : Attribute<Boolean>("basicAuthValid")
-    }
-
-    // 424 rather than 502: clients and proxies read 502 to 504 as the server being down
-    private fun Context.sourceFailed(message: String?) {
-        status(HttpStatus.FAILED_DEPENDENCY)
-        result(message ?: "Source request failed")
     }
 
     private fun <T : Any> Context.setAttribute(

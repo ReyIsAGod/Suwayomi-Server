@@ -62,10 +62,7 @@ object ImageUtil {
             if (bytes.compareWith("RIFF".toByteArray())) {
                 return WEBP
             }
-            val fileType = bytes.copyOfRange(4, 12)
-            if (fileType.contentEquals("ftypavif".toByteArray()) ||
-                fileType.contentEquals("ftypavis".toByteArray())
-            ) {
+            if (bytes.copyOfRange(4, 12).compareWith("ftypavif".toByteArray())) {
                 return AVIF
             }
             if (isHEIF(bytes)) {

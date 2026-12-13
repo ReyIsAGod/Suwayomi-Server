@@ -9,18 +9,14 @@ package suwayomi.tachidesk.global
 
 import io.javalin.apibuilder.ApiBuilder.get
 import io.javalin.apibuilder.ApiBuilder.path
-import io.javalin.apibuilder.ApiBuilder.ws
 import suwayomi.tachidesk.global.controller.SettingsController
-import suwayomi.tachidesk.global.controller.WebViewController
 
 object GlobalAPI {
     fun defineEndpoints() {
+        // Retained only because AppMutex startup detection probes this route;
+        // it is startup plumbing, not a TachiPi-facing API.
         path("settings") {
             get("about", SettingsController.about)
-        }
-        path("webview") {
-            get("", WebViewController.webview)
-            ws("", WebViewController::webviewWS)
         }
     }
 }
